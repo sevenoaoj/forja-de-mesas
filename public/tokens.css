@@ -1,0 +1,92 @@
+/* Design System Tokens — Forja de Mesas */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-canvas: #0b0b12;
+  --bg-sidebar: #10101a;
+  --bg-surface: #151521;
+  --bg-elevated: #1c1c2c;
+  --bg-hover: #252438;
+  --bg-overlay: rgba(15, 15, 24, 0.92);
+  --bg-glass: rgba(21, 21, 33, 0.84);
+
+  /* Borders */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.24);
+
+  /* Typography */
+  --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --font-serif: 'Instrument Serif', Georgia, serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  /* Text */
+  --text: #f3f1fa;
+  --text-secondary: #cbc6db;
+  --muted: #948ea9;
+
+  /* Semantic Accents */
+  --primary: #b18cf8;
+  --primary-hover: #c5a8ff;
+  --primary-ink: #190e2b;
+  --accent: #c4a6fc;
+  --accent-soft: rgba(177, 140, 248, 0.15);
+  --accent-border: rgba(196, 166, 252, 0.38);
+
+  /* Role & Visibility Semantics */
+  --live: #34d399;
+  --live-soft: rgba(52, 211, 153, 0.14);
+  --live-border: rgba(52, 211, 153, 0.4);
+  --live-text: #a7f3d0;
+
+  --private: #f5b963;
+  --private-soft: rgba(245, 185, 99, 0.14);
+  --private-border: rgba(245, 185, 99, 0.42);
+  --private-text: #fde6b8;
+
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+  --danger-border: rgba(248, 113, 113, 0.4);
+  --danger-text: #fecaca;
+
+  --info: #7dd3fc;
+  --info-soft: rgba(125, 211, 252, 0.14);
+
+  /* Layout & Geometry */
+  --sidebar-width: 238px;
+  --sidebar-collapsed: 64px;
+  --topbar-height: 54px;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 8px 28px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 18px 56px rgba(0, 0, 0, 0.56);
+
+  /* Transitions */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Legacy Aliases (preserves compatibility across feature stylesheets) */
+  --bg: var(--bg-canvas);
+  --side: var(--bg-sidebar);
+  --surface: var(--bg-surface);
+  --surface-2: var(--bg-elevated);
+  --line: var(--border-default);
+  --serif: var(--font-serif);
+}
+
+:root[data-theme-custom] {
+  --primary: var(--theme-primary);
+  --primary-hover: color-mix(in srgb, var(--theme-primary) 86%, white);
+  --primary-ink: var(--theme-ink);
+  --accent: color-mix(in srgb, var(--theme-secondary) 75%, white);
+  --accent-soft: color-mix(in srgb, var(--theme-secondary) 18%, transparent);
+  --accent-border: color-mix(in srgb, var(--theme-secondary) 46%, transparent);
+  --bg-sidebar: color-mix(in srgb, var(--theme-secondary) 6%, #0f0f18);
+  --border-default: color-mix(in srgb, var(--theme-secondary) 18%, rgba(255, 255, 255, 0.11));
+}

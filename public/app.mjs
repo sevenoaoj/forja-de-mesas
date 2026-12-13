@@ -3,9 +3,10 @@ import {lootPlacement,lootPreview,createLootRewards,flyRewardToInventory} from '
 import {renderSheetResource,sheetColorsForm,sheetColorsPayload,createResourceAnimations} from './sheet-resources.mjs';
 import {phoneClick,preparePhonePhotos,updateReadingFields,renderInventory,sheetInventory,itemEditor,itemGrantForm,itemDetails,itemManageForm,itemPortrait,itemTheme,updateItemAccent} from './inventory.mjs';
 import {createSheetHistoryController} from './sheet-history-controller.mjs';
-import {createAccessStorage,restoreCampaignIdentity} from './player-access.mjs';
+import {createAccessStorage,restoreCampaignIdentity,encodeAccessCode,decodeAccessCode} from './player-access.mjs';
 import {createInlineSheetEditor} from './sheet-inline.mjs';
 import {sheetTemplateLibrary,sheetTemplateSaveForm,sheetTemplateEditForm,sheetTemplateApplyForm,downloadSheetTemplate} from './sheet-templates.mjs';
+import {createSheetBuilder} from './sheet-builder.mjs';
 import {noteReader,collectMarkdown,journalEntries,renderJournal,journalEditor,journalFormData} from './journal.mjs';
 import {renderSceneManager,renderSceneCards} from './scenes.mjs';
 import {renderTokenAppearance,updateTokenAppearance} from './token-editor.mjs';
@@ -102,8 +103,13 @@ function hasUnsavedGmNoteDraft(){
   const draft=readGmNoteDraft(current.id);
   return typeof draft==='string'&&draft!==(current.state?.notes||'');
 }
-let sheetId='',sheetViewer='';
+let sheetId='',sheetViewer='',sheetBuilderOpen=false;
 let sheetView;
+const sheetBuilder=createSheetBuilder({
+  action,esc,report:toast,
+  onClose(){sheetBuilderOpen=false;render();},
+  onImport(){handlers.sheetTemplateImport();}
+});
 const portraitCache=new Map();
 let portraitIdentity;
 let epoch = 0;
@@ -115,7 +121,7 @@ const campaignEtagKey=(access=credentials,sceneId=current.master?access?.sceneId
 function clearCampaignEtag(){campaignEtag={key:'',value:''};}
 let reconnectingAccess=null;
 let checkingBrowserSession=false,entryError='',openingCampaign=0;
-const invitePattern=/^#mesa=([\da-f-]{36})\.([\da-f]{40}|[\da-f]{64})$/;
+const invitePattern=/^#mesa=(?:[\da-f-]{36}\.(?:[\da-f]{40}|[\da-f]{64})|FORJA-[A-Za-z0-9_-]{48}|FORJA-[A-Za-z0-9_-]{64})$/;
 let rollIdentity='',latestRollRevision=-1,latestRollVersion='',latestMessageRevision=-1,latestMessageVersion='';
 let sceneRevision=-1,sceneIdentity='';
 let checkStamp='';
@@ -309,7 +315,7 @@ function currentView() {
 
 function remember(row,access) {
   const list = read('forja.campaigns') || {};
-  list[access.id] = {...access,name:row.state.name,master:row.master};
+  list[access.id] = {...access,name:row.state.name,master:row.master,icon:row.state.icon||''};
   accessStorage.write('forja.campaigns',list);
   accessStorage.write('forja.active',access.id);
   if(!row.master){const keys=read('forja.memberKeys')||{};keys[access.id]=access.key;accessStorage.write('forja.memberKeys',keys);}
@@ -597,9 +603,10 @@ function openSheet(id) {
   const viewer=current.id+'/'+id+'/'+Boolean(current.master);
   if (sheetId!==id||sheetViewer!==viewer) {
     sheetViewer=viewer;
-    sheetView={editing:true,tab:'skills',query:'',favorites:false,dice:[],formula:'',bonus:'',visibility:current.master?'gm':'public',rollMode:'normal',mastery:'',layoutView:read('forja.sheet.reading.'+(current.master?'master':'player'))||(current.master?'standard':character.appearance?'custom':'standard')};
+    sheetView={editing:false,section:'sheet',tab:'skills',query:'',favorites:false,dice:[],formula:'',bonus:'',visibility:current.master?'gm':'public',rollMode:'normal',mastery:'',layoutView:read('forja.sheet.reading.'+(current.master?'master':'player'))||(current.master?'standard':character.appearance?'custom':'standard')};
   }
   gmView.sheetReturn=page==='shield'&&current.master?id:'';
+  sheetBuilderOpen=false;
   sheetId=id;
   page='sheets';
   render();
@@ -954,15 +961,49 @@ function campaignThemeStart(state,showName=false){
 }
 
 function sheets(state) {
+  if(sheetBuilderOpen&&current.master)return sheetBuilder.render(state);
   const character=currentSheet();
-  if (!character) return head('Fichas universais','Crie um personagem ou abra sua ficha para jogar.',
-    button('Modelos salvos','sheetTemplates','small')+(current.master||!state.sheetModelVersion||state.ruleset==='dnd-2024'?button('Criar personagem D&D','dndCreate','small'):'')+(current.master?button('Grupos rivais','partyRoster','small')+button('Tema das fichas','campaignSheetTheme','small')+button('Modelo da campanha','schema')+(state.characters.some(c=>c.masteries?.length)?button('Nova sessão: renovar maestrias','sheetMasteryRefresh'):''):'')+button(current.master?'Nova ficha':'Minha ficha','character','primary','plus'))+characterCards(state.characters);
+  if (!character) return head(current.master?'Fichas & NPCs':'Fichas da campanha','Crie um personagem ou abra sua ficha para jogar.',
+    (current.master?button('Estúdio de Fichas','sheetBuilder','small'):button('Modelos salvos','sheetTemplates','small ghost'))+(current.master?button('Grupos','partyRoster','small ghost')+button('Tema','campaignSheetTheme','small ghost')+(state.characters.some(c=>c.masteries?.length)?button('Renovar maestrias','sheetMasteryRefresh','small'):''):'')+button(current.master?'Nova ficha':'Minha ficha','character','primary','plus'))+characterCards(state.characters);
   sheetMosaic.sync(state,character,current.id+'/'+character.id+'/'+Boolean(current.master));
   const custom=sheetMosaic.editing||sheetView.layoutView==='custom';
-  const viewButton=(id,label)=>'<button type="button" class="btn small '+(custom===(id==='custom')?'primary':'')+'" data-act="sheetReadingView" data-id="'+id+'" aria-pressed="'+(custom===(id==='custom'))+'" '+(sheetMosaic.editing?'disabled':'')+'>'+label+'</button>';
-  const toolbar='<div class="sheet-toolbar"><div>'+button(gmView.sheetReturn===character.id?'‹ Voltar ao escudo':'‹ Todas as fichas','sheetBack','ghost small')+(current.master?(state.journal||[]).filter(n=>n.characterIds?.includes(character.id)).map(n=>button(n.title,'prepRead','small','',n.id)).join(''):'')+(!character.dnd?button('Salvar como modelo','sheetTemplateSave','small','',character.id):'')+button('Modelos salvos','sheetTemplates','small')+button('Histórico','sheetHistory','small','',character.id)+'<p class="muted sheet-campaign">'+esc(state.name)+'</p></div><div class="actions">'+viewButton('custom','Personalizada')+viewButton('standard','Padronizada')+(sheetMosaic.editing?'':button('Configurar ficha','sheetSettings','small'))+(sheetMosaic.editing?'<button type="button" class="btn small" disabled>Organizando</button>':button('Organizar blocos','sheetLayoutBegin','small'))+'</div></div>';
+  const canFull=character.access==='full'||current.master;
+  const hasStress=Boolean(canFull&&bodyStressWithHead(character.bodyStress)?.enabled);
+  const rawSection=sheetView.section||'sheet';
+  const activeSection=(rawSection==='stress'&&!hasStress)||(rawSection==='gm'&&!current.master)||(rawSection==='inventory'&&!canFull)?'sheet':rawSection;
+  const invCount=(state.inventory||[]).filter(i=>i.characterId===character.id).length;
+  const gmResCount=(state.gmResources?.[character.id]||[]).length;
+  const sectionTabs=[
+    ['sheet','Ficha',''],
+    ...(canFull?[['inventory','Inventário',invCount?String(invCount):'']]:[]),
+    ...(hasStress?[['stress','Estresse','']]:[]),
+    ...(current.master?[['gm','Mestre',gmResCount?String(gmResCount):'']]:[])
+  ];
+  const sectionBar='<nav class="sheet-section-tabs" role="tablist" aria-label="Seções da ficha">'+sectionTabs.map(([id,label,badge])=>
+    '<button type="button" class="sheet-section-tab'+(id==='gm'?' is-private':'')+'" data-act="sheetSection" data-id="'+id+'" role="tab" aria-selected="'+(activeSection===id)+'"><span>'+label+'</span>'+(badge?'<small>'+badge+'</small>':'')+'</button>'
+  ).join('')+'</nav>';
+  const viewButton=(id,label)=>'<button type="button" class="btn small '+(custom===(id==='custom')?'primary':'ghost')+'" data-act="sheetReadingView" data-id="'+id+'" aria-pressed="'+(custom===(id==='custom'))+'" '+(sheetMosaic.editing?'disabled':'')+'>'+label+'</button>';
+  const linkedNotes=current.master?(state.journal||[]).filter(n=>n.characterIds?.includes(character.id)).map(n=>button('Nota: '+n.title,'prepRead','small ghost','',n.id)).join(''):'';
+  const moreMenu='<details class="sheet-more-menu"><summary class="btn small ghost">Mais ▾</summary><div class="sheet-more-body">'+
+    (sheetMosaic.editing?'':button('Configurar ficha','sheetSettings','small ghost'))+
+    (sheetMosaic.editing?'':button('Organizar blocos','sheetLayoutBegin','small ghost'))+
+    button('Histórico de versões','sheetHistory','small ghost','',character.id)+
+    (!character.dnd?button('Salvar como modelo','sheetTemplateSave','small ghost','',character.id):'')+
+    button('Modelos salvos','sheetTemplates','small ghost')+
+    linkedNotes+
+    '</div></details>';
+  const toolbar='<div class="sheet-toolbar"><div class="sheet-toolbar-left">'+button(gmView.sheetReturn===character.id?'‹ Escudo':'‹ Fichas','sheetBack','ghost small')+sectionBar+'</div><div class="actions">'+
+    (activeSection==='sheet'?'<button type="button" class="btn small '+(sheetView.editing?'primary':'')+'" data-act="sheetEditToggle" aria-pressed="'+Boolean(sheetView.editing)+'">'+(sheetView.editing?'Concluir edição':'Editar ficha')+'</button><span class="sheet-layout-switch">'+viewButton('standard','Padrão')+viewButton('custom','Mosaico')+'</span>':'')+
+    moreMenu+'</div></div>';
   const editing=custom&&sheetView.editing?'<div class="actions mosaic-data-actions">'+button('Personalizar campos','sheetFields','small')+button('Adicionar atributo','sheetFields','small','plus','number')+button('Adicionar recurso','sheetFields','small','plus','counter')+button(character.portrait?'Trocar retrato':'Enviar retrato','sheetPortrait','small')+'</div>':'';
-  return toolbar+campaignThemeStart(state,true)+(custom?'<p class="sheet-view-note">Visualização personalizada · Clique nos valores para editar. Enter salva; Escape cancela. Para textos longos, use Ctrl+Enter ou saia do campo.</p>'+editing+(sheetMosaic.editing?renderSheetLayoutEditor(state,character,sheetMosaic.appearance,sheetMosaic.canUndo):'')+renderSheetMosaic(state,character,sheetMosaic.appearance,{editing:sheetMosaic.editing,renderModule:id=>sheetModuleContent(id,character,state)}):'<p class="sheet-view-note">Visualização padronizada · Clique em um valor para editar. Enter salva; Escape cancela. Recursos usam atual/máximo, como 8/10.</p><div class="sheet-stage theme-'+esc(character.color)+'" style="'+sheetThemeStyle(state,character)+'" aria-label="Ficha de '+esc(character.name)+'">'+sheetGeneral(character,state)+sheetCompetencies(character,state)+sheetDice(character,state)+'</div>')+(current.master?gmResourcePanel(state,character):'')+(character.access==='full'||current.master?bodyStressPanel(character)+sheetInventory(character,currentView(),gmUI()):'')+'</div>';
+  let bodyContent='';
+  if(activeSection==='inventory'&&canFull) bodyContent=sheetInventory(character,currentView(),gmUI());
+  else if(activeSection==='stress'&&canFull) bodyContent=bodyStressPanel(character);
+  else if(activeSection==='gm'&&current.master) bodyContent=gmResourcePanel(state,character);
+  else bodyContent=(sheetView.editing?'<p class="sheet-view-note is-editing">Modo edição ativo · Clique nos valores para editar ou use os botões para adicionar perícias, atributos e habilidades.</p>':'')+
+    (custom?editing+(sheetMosaic.editing?renderSheetLayoutEditor(state,character,sheetMosaic.appearance,sheetMosaic.canUndo):'')+renderSheetMosaic(state,character,sheetMosaic.appearance,{editing:sheetMosaic.editing,renderModule:id=>sheetModuleContent(id,character,state)}):
+    '<div class="sheet-stage theme-'+esc(character.color)+'" style="'+sheetThemeStyle(state,character)+'" aria-label="Ficha de '+esc(character.name)+'">'+sheetGeneral(character,state)+sheetCompetencies(character,state)+sheetDice(character,state)+'</div>');
+  return toolbar+campaignThemeStart(state,true)+bodyContent+'</div>';
 }
 
 const themeDefaults={primary:'#b994ff',secondary:'#bd9afc'};
@@ -993,15 +1034,18 @@ document.addEventListener('click',event=>{
   render();
 });
 const screens = {
-  settings:()=>'<h1>Configurações</h1><section class="panel"><h2>Aparência</h2><p>As cores são pessoais e ficam salvas neste navegador.</p>'+Object.entries({primary:'Cor primária · botões e ações',secondary:'Cor secundária · navegação e destaques'}).map(([key,label])=>'<label class="theme-field"><input type="color" data-theme-color="'+key+'" value="'+theme[key]+'"> '+label+'</label>').join('')+'<button class="btn" data-theme-reset>Restaurar roxo original</button></section>',
+  settings:()=>'<h1>Configurações</h1>'+(current.master?'<section class="panel" style="margin-bottom:16px"><div class="section-head"><div><h2>Campanha</h2><p class="muted">Altere nome, sistema, descrição e a imagem exibida ao lado do nome da campanha.</p></div>'+button('Editar campanha e imagem','settings','primary')+'</div></section>':'')+'<section class="panel"><h2>Aparência pessoal</h2><p>As cores são pessoais e ficam salvas neste navegador.</p>'+Object.entries({primary:'Cor primária · botões e ações',secondary:'Cor secundária · navegação e destaques'}).map(([key,label])=>'<label class="theme-field"><input type="color" data-theme-color="'+key+'" value="'+theme[key]+'"> '+label+'</label>').join('')+'<button class="btn" data-theme-reset>Restaurar roxo original</button></section>',
   home,
   sheets,
   table, shield, library, inventory:()=>campaignThemeStart(current.state)+sharedList('item')+renderInventory(currentView(),gmUI(),inventoryView)+'</div>', journal:()=>sharedList('note')+renderJournal(currentView(),gmUI(),journalView), audio:audioScreen
 };
 
+function campaignIconMarkup(icon){
+  return /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/.test(icon||'')?'<img src="'+icon+'" alt="">':'✧';
+}
 function campaignList() {
   const list=Object.values(read('forja.campaigns')||{});
-  return list.length?'<div class="stack">'+list.map(item=>'<div class="campaign-list-row">'+button(item.name+' · '+(item.master?'Mestre':'Jogador'),'switch','','',item.id)+button(item.master?'Apagar':'Remover da lista',item.master?'campaignDelete':'campaignForget','small danger','',item.id)+'</div>').join('')+'</div>':'<p class="empty">Você ainda não tem campanhas salvas neste navegador.</p>';
+  return list.length?'<div class="campaign-grid">'+list.map(item=>'<article class="campaign-card"><div class="campaign-card-head"><span class="campaign-icon">'+campaignIconMarkup(item.icon)+'</span><span class="count-tag '+(item.master?'is-private':'is-live')+'">'+(item.master?'Mestre':'Jogador')+'</span></div><h3>'+esc(item.name)+'</h3><div class="campaign-card-actions">'+button('Abrir campanha','switch','primary small','',item.id)+button(item.master?'Apagar':'Remover',item.master?'campaignDelete':'campaignForget','small ghost danger','',item.id)+'</div></article>').join('')+'</div>':'<div class="empty lobby-empty"><h3>Nenhuma campanha salva neste navegador</h3><p class="muted">Crie uma nova mesa como mestre, importe um backup ou entre usando um link de convite ou código de acesso.</p><div class="actions">'+button('Nova campanha','create','primary','plus')+button('Entrar ou recuperar acesso','campaignRecover','small')+'</div></div>';
 }
 
 const campaignDropdown=$('#campaign-dropdown');
@@ -1042,8 +1086,8 @@ function renderLobby() {
   inlineSheet.cancel();cinematicStage.reset();updateInvestigationAlert(lobby);narrationDisplay.sync(lobby);syncCheckCards({...lobby,master:false});
   tableLive.disconnect();
   sheetMosaic.dispose();
-  tabletop.dispose();musicLibrary.dispose();soundboardLibrary.dispose();sheetId='';
-  $('#campaign-name').textContent='Escolher campanha';$('#breadcrumb').textContent='Campanhas';$('#profile').textContent='Sua mesa de RPG';
+  tabletop.dispose();musicLibrary.dispose();soundboardLibrary.dispose();sheetId='';sheetBuilderOpen=false;
+  $('#campaign-name').textContent='Escolher campanha';const ci=$('#campaign-icon');if(ci)ci.innerHTML='✧';$('#breadcrumb').textContent='Campanhas';$('#profile').textContent='Sua mesa de RPG';
   $('#navigation').innerHTML='';$('#header-actions').innerHTML='';
   if(checkingBrowserSession||reconnectingAccess){
     const name=reconnectingAccess&&(read('forja.campaigns')||{})[reconnectingAccess.id]?.name;
@@ -1056,32 +1100,70 @@ function renderLobby() {
 }
 
 function navigationGroups(){
-  const groups=[
-    [current.master?'Personagens':'Meu personagem',['sheets','inventory']],
-    [current.master?'Mesa do mestre':'Minha mesa',['table',...(current.master?['shield']:[]),'home','journal','library','audio']],
-    ['Preferências',['settings','campaignAccess']]
+  const groups=current.master?[
+    ['Ao vivo',['table','shield','audio']],
+    ['Preparação',['home','sheets','journal','inventory','library']],
+    ['Sistema',['settings','campaignAccess']]
+  ]:[
+    ['Jogar',['table','sheets','inventory']],
+    ['Campanha',['journal','library','home']],
+    ['Conta',['audio','settings','campaignAccess']]
   ];
   return groups.map(([title,items])=>'<div class="nav-group" role="group" aria-label="'+title+'"><h3>'+title+'</h3>'+items.map(key=>{
-    if(key==='campaignAccess')return button(current.master?'Backup e acesso':'Meu acesso','campaignAccess','nav-btn','shield');
-    const [label,icon]=pages[key];
-    return '<button type="button" class="nav-btn" data-act="nav" data-id="'+key+'" '+(current.needsCharacter?'disabled ':'')+(key===page?'aria-current="page"':'')+'>'+svg(icon)+'<span>'+label+'</span></button>';
+    if(key==='campaignAccess'){
+      const label=current.master?'Backup e acesso':'Meu acesso';
+      return '<button type="button" class="nav-btn" data-act="campaignAccess" title="'+label+'">'+svg('shield')+'<span>'+label+'</span></button>';
+    }
+    const [rawLabel,icon]=pages[key];
+    const label=!current.master&&key==='sheets'?'Minha ficha':rawLabel;
+    return '<button type="button" class="nav-btn" data-act="nav" data-id="'+key+'" title="'+esc(label)+'" '+(current.needsCharacter?'disabled ':'')+(key===page?'aria-current="page"':'')+'>'+svg(icon)+'<span>'+esc(label)+'</span></button>';
   }).join('')+'</div>').join('');
 }
+
+function updateSceneStatusPill(){
+  const pill=$('#scene-status-pill');
+  if(!pill)return;
+  if(!credentials||current.needsCharacter||!current.state){pill.hidden=true;pill.innerHTML='';return;}
+  const sceneName=current.state.scene||'Cena atual';
+  if(current.master){
+    const lib=current.state.sceneLibrary;
+    const isLive=!lib||!current.state.sceneId||current.state.sceneId===lib.activeId;
+    const label=isLive?'Ao vivo · '+sceneName:'Privada · '+sceneName;
+    pill.hidden=false;
+    pill.innerHTML='<button type="button" class="scene-pill-btn'+(isLive?'':' is-private')+'" data-act="nav" data-id="table" title="'+(isLive?'Cena visível agora para os jogadores':'Você está editando uma cena privada; os jogadores continuam na cena ao vivo')+'"><span class="scene-pill-dot" aria-hidden="true"></span><span>'+esc(label)+'</span></button>';
+  }else{
+    pill.hidden=false;
+    pill.innerHTML='<button type="button" class="scene-pill-btn" data-act="nav" data-id="table" title="Cena atual da mesa"><span class="scene-pill-dot" aria-hidden="true"></span><span>'+esc(sceneName)+'</span></button>';
+  }
+}
+
+function syncSidebarState(){
+  const collapsed=Boolean(read('forja.sidebarCollapsed'));
+  document.documentElement?.classList?.toggle('sidebar-collapsed',collapsed);
+  const toggle=$('.sidebar-toggle');
+  if(toggle)toggle.setAttribute?.('aria-label',collapsed?'Expandir barra lateral':'Recolher barra lateral');
+}
+syncSidebarState();
 
 function render() {
   if(expandedTable&&(!tableVisible()||!credentials||current.needsCharacter))leaveExpandedTable();
   if(mic.session&&(!tableVisible()||!credentials))mic.stop();
   if(inlineSheet.editing)return;
-  if(!credentials) {renderLobby();return;}
+  document.documentElement?.classList?.toggle('page-table',Boolean(credentials&&!current.needsCharacter&&page==='table'));
+  if(!credentials) {updateSceneStatusPill();renderLobby();return;}
   if (!current.master && page==='shield') page='home';
   const {state} = current;
   if(journalIdentity!==current.id){journalIdentity=current.id;inventoryView={scope:'',query:''};journalView={query:'',kind:'all',collapsed:[]};}
   if (sheetId&&!current.master&&!state.characters.some(character=>character.id===sheetId&&character.access==='full')) sheetId='';
   $('#campaign-name').textContent = state.name;
+  const ci=$('#campaign-icon');if(ci)ci.innerHTML=campaignIconMarkup(state.icon);
   $('#profile').innerHTML = current.master ? 'Mestre da mesa<small>'+'Campanha ativa'+'</small>' : esc(state.characters.find(character=>character.id===current.characterId)?.name||'Jogador')+'<small>'+(current.needsCharacter?'Escolha seu personagem':'Personagem vinculado')+'</small>';
-  $('#breadcrumb').textContent = pages[page][0];
+  $('#breadcrumb').textContent = !current.master&&page==='sheets'?'Minha ficha':pages[page][0];
+  updateSceneStatusPill();
   $('#navigation').innerHTML=navigationGroups()+'<button type="button" class="nav-btn nav-more" data-act="navigationMenu" aria-haspopup="dialog">'+svg('menu')+'<span class="nav-mobile-text">Menu</span></button>';
-  $('#header-actions').innerHTML = current.master?button('Cinemáticas','cinematicDesk','small')+button('Mensagem privada','narrationCompose','small')+button('Convidar jogadores','invite','','invite'):'';
+  $('#header-actions').innerHTML = current.master
+    ? button('Pedir teste','checkCompose','small ghost')+button('Narrar','narrationCompose','small ghost')+button('Cinemáticas','cinematicDesk','small ghost')+button('Convidar','invite','small primary','invite')
+    : (!current.needsCharacter&&current.characterId&&page==='table'?button('Ficha rápida','quickSheetSelf','small','sheets'):'');
   const inCanvas=page==='shield'&&gmView.prepTab==='note'&&gmView.vaultMode==='canvas';
 
   const focusHandle=document.activeElement?.closest('[data-vault-move],[data-size]');
@@ -1095,7 +1177,8 @@ function render() {
   }
   resourceAnimations.restore(main,previousResources);
   scenePanelSignature=JSON.stringify([current.state.sceneLibrary,current.state.sceneId,sceneUI]);
-  if(page==='sheets'&&currentSheet())sheetMosaic.mount(main);
+  if(page==='sheets'&&sheetBuilderOpen&&current.master)sheetBuilder.mount(main,state);
+  else if(page==='sheets'&&currentSheet())sheetMosaic.mount(main);
   if (tableVisible()&&!current.needsCharacter) tabletop.mount(main,currentView());
   if (page==='audio'&&!current.needsCharacter){musicLibrary.mount(main,currentView());soundboardLibrary.mount(main);}
   audioPlayer.setView(page==='audio'&&!current.needsCharacter);
@@ -1240,13 +1323,14 @@ function dndStep(direction) {
 function preparationFields(draft){
   return draft.prepSession?input('prepSession','',draft.prepSession,'hidden')+input('prepNote','',draft.prepNote||'','hidden'):'';
 }
-function editCharacter(id,presetId='',draft={}) {
-  const preset=!id?sheetPreset(presetId):null;
-  const character = current.state.characters.find(item=>item.id===id) || {...draft,...(preset?{layout:preset.fields}:{})};
+function editCharacter(id,templateId='',draft={}) {
+  const templates=(current.state.sheetTemplates?.items||[]).filter(item=>current.master||item.shared);
+  const chosenTemplate=!id&&templateId?templates.find(item=>item.id===templateId):null;
+  const character = current.state.characters.find(item=>item.id===id) || {...draft,...(chosenTemplate?{layout:chosenTemplate.fields}:{})};
   const groups = Map.groupBy(sheetFields(current.state,character),field=>field.group);
   modal(id?'Ficha de '+esc(character.name):draft.prepSession?'Criar NPC · '+esc(prepSession(current,gmView)?.name):'Nova ficha',
     preparationFields(draft)+
-    '<input type="hidden" name="id" value="'+esc(id)+'">'+(!id&&(!current.state.sheetModelVersion||current.master)?select('preset','Modelo da ficha',{'':'Modelo da campanha',...Object.fromEntries(sheetPresets.map(p=>[p.id,p.name])),'dnd-2024':'D&D 2024 · criação guiada'},presetId).replace('<select ','<select data-character-preset ')+(preset?'<p class="muted">'+esc(preset.description)+'</p>':''):'')+'<div class="form-grid">'+input('name','Nome',character.name,'text','required maxlength="80"')+
+    '<input type="hidden" name="id" value="'+esc(id)+'">'+(!id&&templates.length&&(!current.state.sheetModelVersion||current.master)?select('templateId','Modelo da ficha',{'':'Padrão da campanha',...Object.fromEntries(templates.map(item=>[item.id,item.name]))},templateId).replace('<select ','<select data-character-template ')+(chosenTemplate?.description?'<p class="muted">'+esc(chosenTemplate.description)+'</p>':''):'')+'<div class="form-grid">'+input('name','Nome',character.name,'text','required maxlength="80"')+
     input('concept','Conceito ou classe',character.concept,'text','maxlength="80"')+'</div>'+(current.master?select('characterType','Tipo de ficha',{player:'Personagem de jogador',npc:'NPC · personagem do mestre'},character.characterType||'player'):'')+select('color','Cor da ficha e dos dados',colorNames,character.color)+'<p class="muted">Você pode ajustar o destaque dos dados em Configurar ficha → Cores e recursos.</p>'+
     [...groups].map(([group,fields],index)=>'<details class="character-section" '+(index===0?'open':'')+'><summary>'+esc(group)+' <small>'+fields.length+(fields.length===1?' campo':' campos')+'</small></summary><div>'+fields.map(field=>{const computed=character.dnd&&(['dd-class','dd-species','dd-background'].includes(field.id)||dndDerived(character,field.id)!==null);return fieldInput(field,String(sheetValue(character,field))).replace('<input ',computed?'<input readonly ':'<input ');}).join('')+'</div></details>').join('')+
     (current.master?'<label class="check"><input type="checkbox" name="hidden" '+(character.hidden?'checked':'')+'> Ocultar completamente esta ficha dos jogadores</label>':'')+
@@ -1348,7 +1432,8 @@ function initiativeRow(entry={name:'',value:''}) {
 
 function createDialog() {
   modal('Nova campanha',input('name','Nome da campanha','','text','required maxlength="100"')+
-    select('sheetModel','Modelo de ficha da campanha',{standard:'Ficha universal · atributos e vitalidade',blank:'Em branco · criar meus campos',...Object.fromEntries(sheetPresets.map(p=>[p.id,p.name])),'dnd-2024':'D&D 2024 · criação guiada'},'standard')+'<p class="muted">Os jogadores começam com este modelo. Edite os campos em Fichas → Modelo da campanha.</p>'+submit('Criar campanha'),'create');
+    input('sheetModel','','minimal','hidden')+
+    '<p class="muted">A campanha inicia com 3 blocos mínimos editáveis (Atributo, Vida e Anotações). Depois você pode montar a ficha completa do seu sistema no <strong>Estúdio de Fichas</strong>.</p>'+submit('Criar campanha'),'create');
 }
 
 function editSheetEntry(category,id) {
@@ -1961,6 +2046,8 @@ const handlers = {
   sheetTemplateExport(id){const item=current.state.sheetTemplates?.items.find(x=>x.id===id);if(item)downloadSheetTemplate(item);},
   sheetTemplateDelete(id){const item=current.state.sheetTemplates?.items.find(x=>x.id===id);if(item?.canEdit)modal('Excluir modelo','<input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="expectedVersion" value="'+item.version+'"><p>Excluir '+esc(item.name)+'? Fichas já criadas continuam intactas.</p>'+submit('Excluir modelo'),'sheetTemplateDelete');},
   sheetReadingView(value){if(!['custom','standard'].includes(value)||sheetMosaic.editing)return;sheetView.layoutView=value;localStorage.setItem('forja.sheet.reading.'+(current.master?'master':'player'),JSON.stringify(value));render();},
+  sheetEditToggle(){if(!sheetView)return;sheetView.editing=!sheetView.editing;render();},
+  sheetSection(value){if(!sheetView||!['sheet','inventory','stress','gm'].includes(value))return;sheetView.section=value;render();},
   sheetLayoutBegin(){sheetView.layoutView='custom';sheetMosaic.begin();},
   sheetLayoutUndo(){sheetMosaic.undo();},
   async sheetLayoutDiscard(){const access=credentials;try{const row=await request('/'+access.id,{},access).then(response=>response.json());if(credentials===access&&row.rev>=current.rev)setCurrent(row);}catch(error){toast(error.message);}sheetMosaic.discard();},
@@ -2025,6 +2112,7 @@ const handlers = {
   },
   prepImport(){if(current.master)modal('Importar do Obsidian','<p>Escolha a pasta do cofre para manter os caminhos e links entre notas, ou selecione arquivos Markdown avulsos.</p><label>Pasta do cofre<input type="file" name="vault" webkitdirectory multiple></label><label>Arquivos Markdown<input type="file" name="markdown" accept=".md" multiple></label><p class="muted">As notas entram privadas no diário. Notas novas entram por padrão. Anexos e configurações ficam no computador. Até 200 documentos e 512 KB no diário ao todo.</p><label class="check"><input type="checkbox" name="update"> Atualizar também as notas privadas já importadas que não editei na Forja</label>'+submit('Importar notas privadas'),'prepImport');},
   gmCategory(id){if(!(id in gmCategories))return;gmView.category=id;render();},
+  gmWorkspaceTab(id){if(!['live','prep'].includes(id))return;gmView.gmTab=id;render();},
   gmCombatNext(direction){return action('combatNext',{direction:Number(direction)});},
   async gmResource(key){
     const [id,field,raw]=key.split('/'),n=Number(raw);
@@ -2056,7 +2144,17 @@ const handlers = {
     modal('Área de '+esc(ability.name),select('shape','Formato',{cone:'Cone de 60°',burst:'Círculo',beam:'Linha de uma célula'},'cone')+input('ability','',ability.name,'hidden')+submit('Posicionar na mesa'),'abilityArea');
   },
   navigationMenu(){modal('Navegação','<div class="mobile-navigation">'+navigationGroups()+'</div>');},
-  nav(key) {if(current.needsCharacter)return;if(dialog.open&&dialog.querySelector('.mobile-navigation'))dialog.close();page=key;if(key==='sheets') {if(!current.master&&current.characterId)return openSheet(current.characterId);sheetId='';}render();main.focus({preventScroll:true});window.scrollTo({top:0});},
+  toggleSidebar(){
+    if(page==='table'){
+      document.documentElement?.classList?.toggle('sidebar-pinned-open');
+      return;
+    }
+    const next=!Boolean(read('forja.sidebarCollapsed'));
+    try{localStorage.setItem('forja.sidebarCollapsed',JSON.stringify(next));}catch{}
+    syncSidebarState();
+  },
+  quickSheetSelf(){if(current.characterId)openQuickDrawer(current.characterId,'summary');},
+  nav(key) {if(current.needsCharacter)return;if(dialog.open&&dialog.querySelector('.mobile-navigation'))dialog.close();sheetBuilderOpen=false;page=key;if(key==='sheets') {if(!current.master&&current.characterId)return openSheet(current.characterId);sheetId='';}render();main.focus({preventScroll:true});window.scrollTo({top:0});},
   close() {settleTableConfirm(false);flyRewardToInventory(dialog);dialog.close();},
   create:createDialog,
   campaignImport(){modal('Importar backup da campanha','<p>Selecione o arquivo <strong>.forja</strong> salvo no seu computador. A importação cria uma nova campanha, sem substituir nenhuma existente.</p><label>Backup da campanha<input type="file" name="file" accept=".forja,application/octet-stream" required></label><p class="muted">Inclui fichas, cenas, mapas, biblioteca e efeitos enviados. Limite: 100 MB por arquivo. Após restaurar, envie o novo convite e peça aos jogadores que escolham suas fichas novamente. A música começa parada.</p>'+submit('Restaurar como nova campanha'),'campaignImport');},
@@ -2080,18 +2178,35 @@ const handlers = {
   campaignRecover(){modal('Recuperar acesso à campanha',area('code','Código de recuperação ou link de acesso','','required rows="3" autocomplete="off"')+'<p class="muted">Cole o código de “Meu acesso”, “Backup e acesso” ou o código do seu personagem fornecido pelo mestre. Isso reabre a campanha existente.</p>'+submit('Reabrir campanha'),'campaignRecover');},
   campaignAccess(){
     if(!credentials)return;
-    modal(current.master?'Backup e acesso à campanha':'Meu acesso',(current.master?'<h3>Backup completo</h3><p>Salve a campanha, fichas, cenas e arquivos no seu computador. O arquivo inclui as notas privadas do mestre.</p>'+button('Baixar backup completo','campaignBackup','primary')+button('Importar backup','campaignImport')+'<hr>':'')+'<h3>Código de acesso</h3>'+input('accessCode','Código privado de acesso',credentials.id+'.'+credentials.key,'text','readonly autocomplete="off"')+'<p class="muted">Guarde este código em um lugar privado. Ele permite recuperar seu acesso após trocar de endereço ou navegador. Quem possuir um código de mestre terá controle da campanha.</p>'+button('Baixar código','campaignAccessDownload','primary')+'<p class="muted">Este arquivo recupera o acesso; as campanhas e arquivos continuam no servidor e em seus backups.</p>');
+    const compact=encodeAccessCode(credentials.id,credentials.key);
+    modal(current.master?'Backup e acesso à campanha':'Meu acesso',(current.master?'<h3>Backup completo</h3><p>Salve a campanha, fichas, cenas e arquivos no seu computador. O arquivo inclui as notas privadas do mestre.</p><div class="actions">'+button('Baixar backup completo','campaignBackup','primary')+button('Importar backup','campaignImport')+'</div><hr>':'')+'<h3>Código de acesso</h3>'+input('accessCode','Código privado de acesso',compact,'text','readonly autocomplete="off"')+'<p class="muted">Guarde este código em um lugar privado para recuperar seu acesso em outro navegador ou aparelho. Códigos antigos também continuam funcionando.</p><div class="actions">'+button('Copiar código','copyAccessCode','primary')+button('Copiar link direto','copyAccessLink','small')+button('Baixar .txt','campaignAccessDownload','small ghost')+'</div>');
+  },
+  async copyAccessCode(){
+    const code=$('[name=accessCode],[name=playerCode]',dialog)?.value;
+    if(!code)return;
+    try{await navigator.clipboard.writeText(code);toast('Código copiado!');}
+    catch{$('[name=accessCode],[name=playerCode]',dialog)?.select?.();toast('Selecione e copie o código exibido.');}
+  },
+  async copyAccessLink(){
+    const code=$('[name=accessCode],[name=playerCode]',dialog)?.value;
+    if(!code)return;
+    const url=location.origin+'/#mesa='+code;
+    try{await navigator.clipboard.writeText(url);toast('Link direto de acesso copiado!');}
+    catch{toast('Copie o código acima para recuperar o acesso.');}
   },
   campaignAccessDownload(){
     if(!credentials)return;
-    const url=URL.createObjectURL(new Blob([credentials.id+'.'+credentials.key+'\n'],{type:'text/plain'}));
+    const compact=encodeAccessCode(credentials.id,credentials.key);
+    const url=URL.createObjectURL(new Blob([compact+'\n'],{type:'text/plain'}));
     const link=document.createElement('a');link.href=url;link.download='acesso-campanha.forja.txt';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   },
   async characterAccess(id){
     const characterId=id||sheetId;
     if(!current.master||!characterId)return;
     const result=await post(campaignPath()+'/player-access',{characterId,reserve:Boolean(id)});
-    modal('Recuperar acesso de '+esc(result.name),input('playerCode','Código privado do jogador',result.code,'text','readonly autocomplete="off"')+'<p class="muted">Entregue somente ao jogador de '+esc(result.name)+'. Ele deve abrir “Recuperar acesso” e colar o código. Isso mantém a ficha, o diário e as mensagens vinculados à identificação original.</p>'+button('Baixar código do jogador','characterAccessDownload','primary'));
+    const parsed=decodeAccessCode(result.code);
+    const compact=parsed?encodeAccessCode(parsed.id,parsed.key):result.code;
+    modal('Recuperar acesso de '+esc(result.name),input('playerCode','Código privado do jogador',compact,'text','readonly autocomplete="off"')+'<p class="muted">Entregue somente ao jogador de '+esc(result.name)+'. Ele pode colar em “Recuperar acesso” ou abrir o link direto.</p><div class="actions">'+button('Copiar código','copyAccessCode','primary')+button('Copiar link direto','copyAccessLink','small')+button('Baixar .txt','characterAccessDownload','small ghost')+'</div>');
   },
   characterAccessDownload(){
     const code=$('[name=playerCode]',dialog)?.value;if(!code)return;
@@ -2181,6 +2296,9 @@ const handlers = {
   settings() {
     const state = current.state;
     modal('Editar campanha',input('name','Nome',state.name,'text','required maxlength="100"')+input('system','Sistema',state.system,'text','maxlength="80"')+
+      '<div class="campaign-icon-preview"><span class="campaign-icon">'+campaignIconMarkup(state.icon)+'</span><div><strong>Imagem da campanha</strong><p class="muted">Aparece ao lado do nome da campanha na barra lateral e no lobby.</p></div></div>'+
+      '<label>Enviar imagem (PNG, JPG ou WebP)<input name="emblemFile" type="file" accept="image/png,image/jpeg,image/webp"></label>'+
+      (state.icon?'<label class="check"><input type="checkbox" name="clearEmblem"> Remover imagem atual</label>':'')+
       '<p class="muted">Organize os mapas em Cenas e sessões, na mesa virtual.</p>'+area('description','Descrição',state.description,'maxlength="800"')+submit('Salvar campanha'),'settings');
   },
   character(id) {if (id) openSheet(id);else if(current.master||current.needsCharacter) {if(current.state.ruleset==='dnd-2024')openDndCreation();else editCharacter('');}else openSheet(current.characterId);},
@@ -2389,14 +2507,16 @@ const handlers = {
     await action('roll',{skillId:id,characterId:sheetId,actor:character.name,...options});
     if(credentials===access&&!isMaster&&options.visibility==='gm')toast('Rolagem secreta enviada ao mestre.');
   },
+  sheetBuilder(target='campaign'){
+    if(!current.master)return;
+    sheetId='';
+    sheetBuilderOpen=true;
+    page='sheets';
+    sheetBuilder.open(current.state,target||'campaign');
+    render();
+  },
   schema() {
-    const state=current.state;
-    const sources=[...sheetPresets,...(state.sheetTemplates?.items||[])];
-    modal('Modelo da campanha',input('expectedVersion','',state.sheetModelVersion||0,'hidden')+
-      '<p>Estes campos aparecem nas fichas atuais e futuras. Campos removidos do modelo ficam nas fichas existentes como campos individuais.</p>'+
-      (state.ruleset==='dnd-2024'?'':select('source','Usar campos de um modelo',{'':'Campos atuais',...Object.fromEntries(sources.map(item=>[item.id,item.name]))},''))+
-      '<div class="stack" id="schema-rows">'+state.fields.map(schemaRow).join('')+'</div>'+
-      '<div class="actions">'+button('Atributo numérico','fieldAdd','small','plus','number')+button('Recurso atual/máximo','fieldAdd','small','plus','counter')+button('Texto','fieldAdd','small','plus','text')+'</div>'+submit('Salvar modelo da campanha'),'schema');
+    handlers.sheetBuilder('campaign');
   },
   fieldAdd(type) {
     const field=newField();
@@ -2719,10 +2839,9 @@ const forms = {
     const row=await response.json();++epoch;reconnectingAccess=null;credentials={id:row.id,key:row.key};page='home';sheetId='';setCurrent(row);remember(row,credentials);render();
   },
   async campaignRecover(data){
-    const value=String(data.code||'').trim();
-    const match=/(?:^|#mesa=)([\da-f-]{36})\.([\da-f]{40}|[\da-f]{64})$/.exec(value);
-    if(!match)throw new Error('Cole o código completo ou um link válido da campanha.');
-    await openCampaign({id:match[1],key:match[2]});
+    const parsed=decodeAccessCode(data.code);
+    if(!parsed)throw new Error('Cole o código completo ou um link válido da campanha.');
+    await openCampaign(parsed);
   },
   async narration(data,form){const message=narrationFormData(new FormData(form));await action('narrationSend',message);localStorage.setItem('forja.narrationStyle.'+current.id,JSON.stringify(message.style));},
   ...sheetHistoryController.forms,
@@ -2761,7 +2880,12 @@ const forms = {
     render();
     toast(result.cleanupPending?'Campanha apagada. Alguns arquivos precisam de limpeza no servidor.':'Campanha apagada.');
   },
-  settings:data=>action('settings',data),
+  async settings(data){
+    const icon=await readEmblem(data,current.state.icon);
+    const row=await action('settings',{...data,icon});
+    if(row&&credentials)remember(row,credentials);
+    return row;
+  },
   dndRest:data=>action('dndRest',data),
   async dndCreate(data,form) {
     const config=dndFormData(form);
@@ -2831,7 +2955,8 @@ const forms = {
   async character(data) {
     const existing=current.state.characters.find(item=>item.id===data.id);
     const preset=!existing?sheetPreset(data.preset):null;
-    const values = Object.fromEntries(sheetFields(current.state,preset?{layout:preset.fields}:existing).flatMap(field=>{
+    const chosenTemplate=!existing&&data.templateId?(current.state.sheetTemplates?.items||[]).find(t=>t.id===data.templateId):null;
+    const values = Object.fromEntries(sheetFields(current.state,chosenTemplate?{layout:chosenTemplate.fields}:preset?{layout:preset.fields}:existing).flatMap(field=>{
       const name = 'value-'+field.id;
       const before=sheetValue(existing,field);
       const value=field.type==='counter'
@@ -2969,6 +3094,11 @@ dialog.addEventListener('change',event=>{
   if(event.target.name==='source'&&event.target.closest('[data-form=schema]')){
     const source=sheetPreset(event.target.value)||current.state.sheetTemplates?.items.find(item=>item.id===event.target.value);
     $('#schema-rows',dialog).innerHTML=(source?.fields||current.state.fields).map(schemaRow).join('');
+  }
+  if(event.target.matches('[data-character-template]')) {
+    const draft=Object.fromEntries(['name','concept','color','characterType','prepSession','prepNote'].map(key=>[key,$('[name='+key+']',dialog)?.value]));
+    draft.hidden=Boolean($('[name=hidden]',dialog)?.checked);
+    editCharacter('',event.target.value,draft);
   }
   if(event.target.matches('[data-character-preset]')) {
     const draft=Object.fromEntries(['name','concept','color','characterType','prepSession','prepNote'].map(key=>[key,$('[name='+key+']',dialog)?.value]));
@@ -3128,7 +3258,7 @@ async function refresh(force=false) {
     observeRolls(row);
     if(tableVisible()&&!current.needsCharacter){setCurrent(row);rememberEtag();if(!syncCurrentTable()&&!tabletop.isInteracting()&&!dialog.open)render();return;}
     const editing = Boolean(main.querySelector('.canvas-shell[data-gesture]')?.dataset.gesture)||main.contains(document.activeElement) && document.activeElement.matches('input,textarea,select,[data-vault-move],[data-table-token],iframe');
-    if (row.rev>current.rev && !inlineSheet.editing && !editing && !tabletop.isInteracting() && !(page==='sheets'&&currentSheet()&&sheetMosaic.editing) && !sheetMosaic.isInteracting() && !dialog.open) {setCurrent(row);rememberEtag();render();}
+    if (row.rev>current.rev && !inlineSheet.editing && !editing && !tabletop.isInteracting() && !(page==='sheets'&&currentSheet()&&sheetMosaic.editing) && !(page==='sheets'&&sheetBuilderOpen&&sheetBuilder.isDirty) && !sheetMosaic.isInteracting() && !dialog.open) {setCurrent(row);rememberEtag();render();}
   } catch(error) {if([403,404].includes(error.status)&&credentials===access){reconnectingAccess=access;entryError='Campanha temporariamente indisponível. A Forja tentará restabelecer a conexão.';credentials=null;dialog.close();setCurrent(lobby);render();}}
   finally {clearTimeout(timeout);if(campaignRefresh===task)campaignRefresh=null;}
 }
@@ -3259,11 +3389,11 @@ async function lookupBrowserSession(){
 }
 
 async function initialize() {
-  const invite=invitePattern.exec(location.hash);
-  const id=invite?.[1]||read('forja.active');
+  const invite=invitePattern.test(location.hash)?decodeAccessCode(location.hash):null;
+  const id=invite?.id||read('forja.active');
   const known=id&&read('forja.campaigns')?.[id];
   try{
-    if(invite||known)await openCampaign({id,key:known?.key||invite?.[2]});
+    if(invite||known)await openCampaign({id,key:known?.key||invite?.key});
     else await lookupBrowserSession();
   }catch{ /* The entry screen retains the invite and offers another attempt. */ }
   setInterval(refresh,2500);

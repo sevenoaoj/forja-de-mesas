@@ -47,6 +47,8 @@ export const staticFiles = Object.freeze({
   '/scene-model.mjs': 'scene-model.mjs',
   '/scenes.mjs': 'public/scenes.mjs',
   '/session-log-ui.mjs': 'public/session-log-ui.mjs',
+  '/sheet-builder.css': 'public/sheet-builder.css',
+  '/sheet-builder.mjs': 'public/sheet-builder.mjs',
   '/sheet-history-controller.mjs': 'public/sheet-history-controller.mjs',
   '/sheet-history.css': 'public/sheet-history.css',
   '/sheet-history.mjs': 'public/sheet-history.mjs',
@@ -74,6 +76,7 @@ export const staticFiles = Object.freeze({
   '/token-icons.mjs': 'token-icons.mjs',
   '/token-motion.mjs': 'token-motion.mjs',
   '/token-voice.mjs': 'public/token-voice.mjs',
+  '/tokens.css': 'public/tokens.css',
   '/vault-canvas.mjs': 'public/vault-canvas.mjs',
   '/vision-model.mjs': 'vision-model.mjs'
 });

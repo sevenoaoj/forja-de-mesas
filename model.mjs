@@ -10,6 +10,12 @@ export const fields = [
   {id:'f6', group:'Equipamento', label:'Inventário', type:'long', initial:''}
 ];
 
+export const minimalStarterFields = [
+  {id:'m-attr', group:'Atributos', label:'Atributo', type:'number', initial:'0'},
+  {id:'m-hp', group:'Recursos', label:'Vida', type:'counter', initial:'10/10'},
+  {id:'m-notes', group:'Notas', label:'Anotações', type:'long', initial:''}
+];
+
 export const sheetPresets=[{
   id:'herdeiros-destino',name:'Os Herdeiros do Destino',
   description:'Poder, Astúcia e Essência; testes de 2d6 + atributo; maestria por sessão; história e anotações.',
@@ -203,14 +209,14 @@ export function displaySheetFormula(formula,state,character) {
 }
 
 // These definitions are shared by table previews and authoritative server rolls.
-export function sheetTestBase(character){return character?.preset==='herdeiros-destino'?'2d6':'1d20';}
+export function sheetTestBase(character,state){return character?.testBase||state?.sheetStarter?.testBase||(character?.preset==='herdeiros-destino'?'2d6':'1d20');}
 export function sheetTestAttributes(state,character){
  return sheetFields(state,character).filter(field=>field.type==='number'&&(character.dnd
   ? /^dd-(str|dex|con|int|wis|cha)$/.test(field.id)
   : /^(atributos?|attributes?|caracteristicas|capacidades)$/.test(normalizedName(field.group))||(character.skills||[]).some(skill=>skill.attribute===field.id)));
 }
-function testBase(character,value){
- const base=value===undefined?sheetTestBase(character):value;
+function testBase(character,value,state){
+ const base=value===undefined?sheetTestBase(character,state):value;
  const parsed=parseDiceFormula(base);
  if(parsed.terms.length!==1||parsed.modifier||parsed.terms[0].keep||parsed.terms[0].sign!==1||character.dnd&&(parsed.terms[0].count!==1||parsed.terms[0].faces!==20))formulaError('Use somente os dados-base do teste, como 1d20 ou 2d6. D&D usa 1d20.');
  return parsed.terms[0].count+'d'+parsed.terms[0].faces;
@@ -219,13 +225,13 @@ const signedTerm=value=>value?(value>0?'+':'')+value:'';
 export function sheetAttributeTest(state,character,id,base){
  const field=sheetTestAttributes(state,character).find(field=>field.id===id);
  if(!field)formulaError('Este campo não é um atributo de teste.');
- return {label:'Teste de '+field.label,formula:testBase(character,base)+'+@{'+field.id+(character.dnd?'|mod':'')+'}'};
+ return {label:'Teste de '+field.label,formula:testBase(character,base,state)+'+@{'+field.id+(character.dnd?'|mod':'')+'}'};
 }
 export function sheetSkillTest(state,character,id,base){
  const skill=character.skills?.find(skill=>skill.id===id);
  if(!skill)formulaError('Perícia indisponível.');
  const values=skillValues(character,skill,state),linked=sheetFields(state,character).find(field=>field.id===skill.attribute&&field.type==='number');
- return {label:'Perícia · '+skill.name,formula:testBase(character,base)+(linked?'+@{'+linked.id+(character.dnd&&/^dd-(str|dex|con|int|wis|cha)$/.test(linked.id)?'|mod':'')+'}':signedTerm(values.base))+signedTerm(values.bonus)+signedTerm(values.other)};
+ return {label:'Perícia · '+skill.name,formula:testBase(character,base,state)+(linked?'+@{'+linked.id+(character.dnd&&/^dd-(str|dex|con|int|wis|cha)$/.test(linked.id)?'|mod':'')+'}':signedTerm(values.base))+signedTerm(values.bonus)+signedTerm(values.other)};
 }
 // Requests match equivalent tests across sheets by name, then retain each sheet's own field ID.
 export function sheetRequestOptions(state,character){

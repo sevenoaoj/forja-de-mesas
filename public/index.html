@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#101018">
   <meta name="description" content="Organize sua campanha de RPG com fichas, mesa virtual e livros de regras compartilhados.">
   <title>Forja de Mesas — RPG de mesa</title>
+  <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/table.css">
   <link rel="stylesheet" href="/music.css">
@@ -13,6 +14,7 @@
   <link rel="stylesheet" href="/rolls.css">
   <link rel="stylesheet" href="/gm-screen.css">
   <link rel="stylesheet" href="/sheet-mosaic.css">
+  <link rel="stylesheet" href="/sheet-builder.css">
   <link rel="stylesheet" href="/sheet-templates.css">
   <link rel="stylesheet" href="/sheet-history.css">
   <link rel="stylesheet" href="/journal.css">
@@ -22,18 +24,27 @@
 </head>
 <body>
   <div class="layout">
-    <aside class="sidebar">
-      <a href="/" class="brand"><span class="brand-mark" aria-hidden="true">⬡</span><span>Forja de Mesas<small>RPG DE MESA</small></span></a>
+    <aside class="sidebar" aria-label="Barra lateral">
+      <div class="sidebar-top">
+        <a href="/" class="brand"><span class="brand-mark" aria-hidden="true">⬡</span><span class="brand-copy">Forja de Mesas<small>RPG DE MESA</small></span></a>
+        <button type="button" class="sidebar-toggle" data-act="toggleSidebar" aria-label="Recolher barra lateral" title="Recolher ou expandir menu"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+      </div>
       <div class="sidebar-content">
         <p class="nav-label">CAMPANHA</p>
-        <button class="campaign-picker" type="button" popovertarget="campaign-dropdown" aria-controls="campaign-dropdown" title="Trocar campanha"><span class="campaign-icon">✧</span><span id="campaign-name">Escolher campanha</span><span class="caret">⌄</span></button>
+        <button class="campaign-picker" type="button" popovertarget="campaign-dropdown" aria-controls="campaign-dropdown" title="Trocar campanha"><span class="campaign-icon" id="campaign-icon">✧</span><span id="campaign-name">Escolher campanha</span><span class="caret">⌄</span></button>
         <div popover="auto" id="campaign-dropdown" role="region" aria-label="Suas campanhas"></div>
         <nav id="navigation" aria-label="Navegação da campanha"></nav>
       </div>
       <div class="profile"><span class="profile-icon" aria-hidden="true">✦</span><span id="profile"></span></div>
     </aside>
     <div class="workspace">
-      <header class="top"><div class="breadcrumb">Campanhas <span>›</span> <strong id="breadcrumb">Visão geral</strong></div><div id="header-actions" class="actions"></div></header>
+      <header class="top">
+        <div class="top-left">
+          <div class="breadcrumb"><span class="breadcrumb-root">Campanhas</span> <span class="breadcrumb-sep">›</span> <strong id="breadcrumb">Visão geral</strong></div>
+          <div id="scene-status-pill" class="scene-status-pill" hidden></div>
+        </div>
+        <div id="header-actions" class="actions"></div>
+      </header>
       <section id="audio-consent" class="audio-consent" aria-label="Ativar som da mesa" hidden>
         <p data-audio-consent-text>Ative o áudio para ouvir a trilha e os efeitos compartilhados da mesa.</p>
         <button type="button" class="btn primary" data-act="audioToggle">Ouvir a mesa</button>

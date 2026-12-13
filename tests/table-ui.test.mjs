@@ -386,11 +386,12 @@ test('jogador recebe dados da própria ficha ao selecionar token de outro person
 });
 
 
-test('histórico fica abaixo do mapa e recebe novas rolagens sem remontar a cena',()=>{
+test('histórico integra o dock lateral da mesa e recebe novas rolagens sem remontar a cena',()=>{
  const f=fixture();
  const html=f.controller.render(f.row);
- assert.ok(html.indexOf('vtt-viewport')<html.indexOf('data-table-roll-history'));
- assert.ok(html.indexOf('data-table-roll-history')<html.indexOf('vtt-inspector'));
+ assert.ok(html.indexOf('vtt-viewport')<html.indexOf('vtt-inspector'));
+ assert.ok(html.indexOf('vtt-inspector')<html.indexOf('data-table-roll-history'));
+ assert.ok(html.includes('data-vtt-dock-pane="chat"'));
  assert.ok(!html.includes('vtt-sheet-roll-history'));
  f.click({tableZoom:'in'});const transform=f.world.style.transform;
  f.controller.syncRolls({id:f.row.id,rev:2,state:{rolls:[{id:'roll',actor:'Mestre',formula:'1d20',total:17,dice:[17],visibility:'gm',rolledBy:'master'}]}});

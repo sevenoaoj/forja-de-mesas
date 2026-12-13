@@ -16,6 +16,20 @@ function entries(value,kind){
  if(value===undefined)return [];if(!Array.isArray(value)||value.length>60)fail(400,'Use até 60 itens de cada tipo no modelo.');
  const seen=new Set();return value.map(item=>{if(!item||!validId(item.id)||seen.has(item.id))fail(400,'Identificador de item inválido ou duplicado.');seen.add(item.id);return kind(item);});
 }
+function validTestBase(value){
+ if(value===undefined||value===null||value==='')return undefined;
+ const parsed=parseDiceFormula(String(value).trim());
+ if(parsed.terms.length!==1||parsed.modifier||parsed.terms[0].keep||parsed.terms[0].sign!==1)fail(400,'Use somente os dados-base do teste, como 1d20, 2d6 ou 1d100.');
+ return parsed.terms[0].count+'d'+parsed.terms[0].faces;
+}
+function validResourceColors(value,counters){
+ if(!value||typeof value!=='object'||Array.isArray(value))return undefined;
+ const out={};
+ for(const [id,hex] of Object.entries(value)){
+  if(counters.has(id)&&typeof hex==='string'&&/^#[0-9a-f]{6}$/i.test(hex))out[id]=hex.toLowerCase();
+ }
+ return Object.keys(out).length?out:undefined;
+}
 function canonical(value){
  if(!value||typeof value!=='object'||Array.isArray(value))fail(400,'Modelo inválido.');
  if(!Array.isArray(value.fields)||!value.fields.length||value.fields.length>100)fail(400,'O modelo precisa ter de 1 a 100 campos.');
@@ -26,16 +40,40 @@ function canonical(value){
   return {id:field.id,label:text(field.label,80),group:text(field.group,80)||'Geral',type:field.type,initial};
  });
  const attributes=new Set(fields.filter(f=>f.type==='number').map(f=>f.id));
+ const counters=new Set(fields.filter(f=>f.type==='counter').map(f=>f.id));
  const skills=entries(value.skills,item=>{if(item.attribute&&!attributes.has(item.attribute))fail(400,'Perícia aponta para um atributo inexistente.');const numeric=key=>{const n=Number(item[key]||0);if(!Number.isInteger(n)||Math.abs(n)>999)fail(400,'Bônus de perícia inválido.');return n;};return {id:item.id,name:name(item.name),attribute:item.attribute||'',base:numeric('base'),bonus:numeric('bonus'),other:numeric('other'),favorite:item.favorite===true};});
  const abilities=entries(value.abilities,item=>({id:item.id,name:name(item.name),description:text(item.description,4000)}));
  const draft={layout:fields,values:Object.fromEntries(fields.map(f=>[f.id,f.initial])),skills,abilities};
  const rollButtons=entries(value.rollButtons,item=>{if(typeof item.formula!=='string'||item.formula.length>rollFormulaLimit)fail(400,'Rolagem inválida no modelo.');const resolved=resolveSheetFormula(item.formula,{fields},draft);parseDiceFormula(resolved.formula);return {id:item.id,name:name(item.name),formula:resolved.template};});
  const masteries=entries(value.masteries,item=>{if(!attributes.has(item.attributeId))fail(400,'Maestria aponta para atributo inexistente.');const parsed=parseDiceFormula(item.die);if(parsed.modifier||parsed.terms.length!==1||parsed.terms[0].count!==1||parsed.terms[0].sign<0||parsed.terms[0].keep)fail(400,'Use um dado para a maestria.');return {id:item.id,name:name(item.name),attributeId:item.attributeId,die:parsed.formula,remaining:1};});
- const result={name:name(value.name),description:text(value.description,500),fields,skills,abilities,rollButtons,masteries};
+ const testBase=validTestBase(value.testBase);
+ const resourceColors=validResourceColors(value.resourceColors,counters);
+ const bodyStressEnabled=value.bodyStressEnabled===true;
+ const result={name:name(value.name),description:text(value.description,500),fields,skills,abilities,rollButtons,masteries,...(testBase?{testBase}:{}),...(resourceColors?{resourceColors}:{}),...(bodyStressEnabled?{bodyStressEnabled}:{})};
  if(value.appearance){result.appearance=validateSheetAppearance(value.appearance,{fields},{...draft,masteries,rollButtons});result.appearance.version=0;}
  if(new TextEncoder().encode(JSON.stringify(result)).length>65536)fail(413,'O modelo excede 64 KB. Reduza descrições ou quantidade de itens.');return result;
 }
-export function sheetTemplateCharacter(template){const value=canonical(template);return {layout:structuredClone(value.fields),skills:value.skills,abilities:value.abilities,rollButtons:value.rollButtons,masteries:value.masteries,...(value.appearance?{appearance:value.appearance}:{})};}
+export function normalizeSheetStarter(fields,starter={}){
+ if(!starter||typeof starter!=='object'||Array.isArray(starter))return null;
+ const seen=new Set(fields.map(f=>f.id));
+ const attributes=new Set(fields.filter(f=>f.type==='number').map(f=>f.id));
+ const counters=new Set(fields.filter(f=>f.type==='counter').map(f=>f.id));
+ const skills=entries(starter.skills,item=>{if(item.attribute&&!attributes.has(item.attribute))fail(400,'Perícia aponta para um atributo inexistente.');const numeric=key=>{const n=Number(item[key]||0);if(!Number.isInteger(n)||Math.abs(n)>999)fail(400,'Bônus de perícia inválido.');return n;};return {id:item.id,name:name(item.name),attribute:item.attribute||'',base:numeric('base'),bonus:numeric('bonus'),other:numeric('other'),favorite:item.favorite===true};});
+ const abilities=entries(starter.abilities,item=>({id:item.id,name:name(item.name),description:text(item.description,4000)}));
+ const draft={layout:fields,values:Object.fromEntries(fields.map(f=>[f.id,f.initial])),skills,abilities};
+ const rollButtons=entries(starter.rollButtons,item=>{if(typeof item.formula!=='string'||item.formula.length>rollFormulaLimit)fail(400,'Rolagem inválida no modelo.');const resolved=resolveSheetFormula(item.formula,{fields},draft);parseDiceFormula(resolved.formula);return {id:item.id,name:name(item.name),formula:resolved.template};});
+ const masteries=entries(starter.masteries,item=>{if(!attributes.has(item.attributeId))fail(400,'Maestria aponta para atributo inexistente.');const parsed=parseDiceFormula(item.die);if(parsed.modifier||parsed.terms.length!==1||parsed.terms[0].count!==1||parsed.terms[0].sign<0||parsed.terms[0].keep)fail(400,'Use um dado para a maestria.');return {id:item.id,name:name(item.name),attributeId:item.attributeId,die:parsed.formula,remaining:1};});
+ const testBase=validTestBase(starter.testBase);
+ const resourceColors=validResourceColors(starter.resourceColors,counters);
+ const bodyStressEnabled=starter.bodyStressEnabled===true;
+ return {skills,abilities,rollButtons,masteries,...(testBase?{testBase}:{}),...(resourceColors?{resourceColors}:{}),...(bodyStressEnabled?{bodyStressEnabled}:{})};
+}
+export function sheetTemplateCharacter(template){
+ const value=canonical(template);
+ const resourceStyles=value.resourceColors?Object.fromEntries(Object.entries(value.resourceColors).map(([id,color])=>[id,{color}])):undefined;
+ const bodyStress=value.bodyStressEnabled?{enabled:true,mode:'simple',regions:{head:{value:0,limit:3},torso:{value:0,limit:3},leftArm:{value:0,limit:3},rightArm:{value:0,limit:3},leftLeg:{value:0,limit:3},rightLeg:{value:0,limit:3}}}:undefined;
+ return {layout:structuredClone(value.fields),skills:value.skills,abilities:value.abilities,rollButtons:value.rollButtons,masteries:value.masteries,...(value.testBase?{testBase:value.testBase}:{}),...(resourceStyles?{resourceStyles}:{}),...(bodyStress?{bodyStress}:{}),...(value.appearance?{appearance:value.appearance}:{})};
+}
 export function sheetTemplatesView(state,access){const lib=library(state);return {version:lib.version,items:lib.items.filter(item=>mayRead(item,access)).map(item=>{const {owner,...data}=item;return {...data,canEdit:mayEdit(item,access)};})};}
 export function exportSheetTemplate(template){return {format:'forja-sheet-template',version:1,template:canonical(template)};}
 export function mutateSheetTemplates(state,action,data,access){
@@ -45,7 +83,8 @@ export function mutateSheetTemplates(state,action,data,access){
   if(lib.items.length>=30)fail(409,'Limite de 30 modelos nesta campanha.');
   let candidate;
   if(action==='sheetTemplateSave'){
-   const source=characterFor(state,access,data.characterId);candidate={name:data.name,description:data.description,fields:sheetFields(state,source),skills:source.skills,rollButtons:source.rollButtons,masteries:source.masteries,abilities:data.includeAbilities===true?source.abilities:[],...(data.includeAppearance===true?{appearance:sheetAppearance(state,source)}:{})};
+   if(data.template){candidate=data.template;}
+   else{const source=characterFor(state,access,data.characterId);candidate={name:data.name,description:data.description,fields:sheetFields(state,source),skills:source.skills,rollButtons:source.rollButtons,masteries:source.masteries,abilities:data.includeAbilities===true?source.abilities:[],...(source.testBase?{testBase:source.testBase}:{}),...(data.includeAppearance===true?{appearance:sheetAppearance(state,source)}:{})};}
   }else{if(data.bundle?.format!=='forja-sheet-template'||data.bundle.version!==1)fail(400,'Arquivo de modelo incompatível.');candidate=data.bundle.template;}
   const normalized=canonical(candidate);lib.items.push({...normalized,id:crypto.randomUUID(),version:1,owner:owner(access),shared:data.shared===true,createdAt:Date.now()});
  }else{
@@ -60,12 +99,22 @@ export function mutateSheetTemplates(state,action,data,access){
    target.layout=base.layout.filter(field=>!sharedIds.has(field.id));delete target.fields;
    target.values=Object.fromEntries([...target.layout.map(field=>[field.id,field.initial]),...common.map(field=>[field.id,target.values?.[field.id]??field.initial])]);
    for(const key of ['skills','abilities','rollButtons','masteries'])target[key]=base[key];delete target.preset;
+   if(base.testBase)target.testBase=base.testBase;else delete target.testBase;
+   if(base.resourceStyles)target.resourceStyles={...(target.resourceStyles||{}),...base.resourceStyles};
+   if(base.bodyStress)target.bodyStress=base.bodyStress;
    target.appearance={...(base.appearance||sheetAppearance(state,{...target,appearance:undefined})),version:appearanceVersion};
    return true;
   }
   if(!mayEdit(item,access))fail(403,'Você não pode editar este modelo.');
   if(data.expectedVersion!==item.version)fail(409,'O modelo foi alterado em outra aba. Atualize.');
   if(action==='sheetTemplateDelete')lib.items=lib.items.filter(template=>template!==item);
+  else if(data.template){
+   const normalized=canonical(data.template);
+   Object.assign(item,{...normalized,shared:typeof data.shared==='boolean'?data.shared:item.shared,version:item.version+1});
+   if(!normalized.testBase)delete item.testBase;
+   if(!normalized.resourceColors)delete item.resourceColors;
+   if(!normalized.bodyStressEnabled)delete item.bodyStressEnabled;
+  }
   else{if(typeof data.shared!=='boolean')fail(400,'Compartilhamento inválido.');item.name=name(data.name);item.description=text(data.description,500);item.shared=data.shared;item.version++;}
  }
  if(new TextEncoder().encode(JSON.stringify(lib)).length>384*1024)fail(413,'Biblioteca de modelos cheia. Remova um modelo ou reduza suas descrições.');

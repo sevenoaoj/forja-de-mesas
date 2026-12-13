@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {database} from '../storage.mjs';
 import {api} from '../api.mjs';
-import {createAccessStorage,restoreCampaignIdentity} from '../public/player-access.mjs';
+import {createAccessStorage,restoreCampaignIdentity,encodeAccessCode,decodeAccessCode} from '../public/player-access.mjs';
 
 async function fixture(t){
  const directory=await mkdtemp(join(tmpdir(),'forja-player-session-')),path=join(directory,'forja.sqlite');
@@ -69,4 +69,19 @@ test('armazenamento bloqueado mantém acesso em memória e chave secundária evi
   post:async(path,data)=>{submitted=data.key;return {key:member,characterId:'gabriel'};}
  });
  assert.equal(submitted,member);assert.equal(result.access.key,member);
+});
+
+test('código compacto FORJA- encurta o acesso sem perder entropia e mantém compatibilidade com códigos antigos',()=>{
+ const id='a3f4e812-9b1c-4d2e-8f3a-7c1d2e3f4a5b';
+ const masterKey='9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e';
+ const playerKey='1a2b3c4d'.repeat(8);
+ const compactMaster=encodeAccessCode(id,masterKey);
+ const compactPlayer=encodeAccessCode(id,playerKey);
+ assert.ok(compactMaster.startsWith('FORJA-')&&compactMaster.length<60);
+ assert.ok(compactPlayer.startsWith('FORJA-')&&compactPlayer.length<75);
+ assert.deepEqual(decodeAccessCode(compactMaster),{id,key:masterKey});
+ assert.deepEqual(decodeAccessCode('  '+compactPlayer+'\n'),{id,key:playerKey});
+ assert.deepEqual(decodeAccessCode('http://192.168.0.10:3000/#mesa='+compactPlayer),{id,key:playerKey});
+ assert.deepEqual(decodeAccessCode(id+'.'+playerKey),{id,key:playerKey});
+ assert.equal(decodeAccessCode('codigo-invalido'),null);
 });

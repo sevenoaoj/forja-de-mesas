@@ -12,14 +12,14 @@ import {mutateJournal} from './journal-model.mjs';
 import {browserSessionKey,lastBrowserCampaign,rememberBrowserSession} from './browser-session.mjs';
 import {mutateNarration,narrationView} from './narration-model.mjs';
 import {mutateChat,messageView,messageVersion} from './chat-model.mjs';
-import {mutateSheetTemplates,readableSheetTemplate,sheetTemplateCharacter} from './sheet-template-model.mjs';
+import {mutateSheetTemplates,readableSheetTemplate,sheetTemplateCharacter,normalizeSheetStarter} from './sheet-template-model.mjs';
 import {captureSheetChanges,recordSheetChanges,mutateSheetHistory} from './sheet-history.mjs';
 import {removeSessionMaterial,sceneLibrary,sceneProjection,sceneSummary,sceneMaps,sceneTokenPortraits,withScene,mutateScenes,activeSceneId} from './scene-model.mjs';
 import {validateSheetAppearance,sheetAppearance} from './sheet-layout.mjs';
 import {mutateSessionLog} from './session-log.mjs';
 import {mutateGmScreen,gmScreenActions,gmBoard} from './gm-screen-model.mjs';
 import {dndCharacter,dndFields,dndAdd,dndDerived,dndCatalog,dndSpellFormula,dndBook,syncDndSpellSlots} from './dnd.mjs';
-import {primaryCharacterResource,injuredPortrait,requestedTest,sheetRequestOptions,cinematicStyle,cinematicDisplayMs,campaignParties,tokenCharacterId,outsideParty,stressRegionsFor,bodyStressWithHead,newCampaign,characterType,isPlayerCharacter,playerVisionSource, colors, characterColorHex, rollFormulaLimit, sheetFields, sheetValue,parseDiceFormula,resolveSheetFormula,displaySheetFormula,sheetPreset,sheetAttributeTest,sheetSkillTest,sheetSavedRollFormula} from './model.mjs';
+import {minimalStarterFields,primaryCharacterResource,injuredPortrait,requestedTest,sheetRequestOptions,cinematicStyle,cinematicDisplayMs,campaignParties,tokenCharacterId,outsideParty,stressRegionsFor,bodyStressWithHead,newCampaign,characterType,isPlayerCharacter,playerVisionSource, colors, characterColorHex, rollFormulaLimit, sheetFields, sheetValue,parseDiceFormula,resolveSheetFormula,displaySheetFormula,sheetPreset,sheetAttributeTest,sheetSkillTest,sheetSavedRollFormula} from './model.mjs';
 import {emptyAudio,soundPresets,audioDelay} from './media.mjs';
 import {musicActions,changeMusic,musicCommand,audioView} from './music-model.mjs';
 import {investigationInbox,explorationActions,mutateExploration,explorationView,ambientAt} from './exploration-model.mjs';
@@ -505,6 +505,10 @@ function mutate(state, action, data, access) {
       state.system = str(data.system,80);
       state.description = str(data.description,800);
       state.scene = str(data.scene,100) || state.scene;
+      if(data.icon!==undefined){
+        const icon=emblemData(data.icon);
+        if(icon)state.icon=icon;else delete state.icon;
+      }
       if(state.sceneLibrary){const active=state.sceneLibrary.scenes.find(item=>item.id===state.sceneLibrary.activeId);if(active)active.name=state.scene;}
       break;
     case 'schema': {
@@ -540,11 +544,14 @@ function mutate(state, action, data, access) {
           else delete character.fieldLabels;
           delete character.fields;
         }
-        if(data.source){
+        if(data.starter){
+          state.sheetStarter=normalizeSheetStarter(state.fields,data.starter);
+        }else if(data.source){
           const preset=sheetPreset(data.source);
           const starter=preset||sheetTemplateCharacter(readableSheetTemplate(state,access,data.source));
-          const {skills,abilities,rollButtons,masteries,appearance}=starter;
-          state.sheetStarter={skills,abilities,rollButtons,masteries,appearance};
+          const {skills,abilities,rollButtons,masteries,appearance,testBase,resourceStyles,bodyStress}=starter;
+          const resourceColors=resourceStyles?Object.fromEntries(Object.entries(resourceStyles).map(([k,v])=>[k,v.color]).filter(([,c])=>c)):undefined;
+          state.sheetStarter={skills,abilities,rollButtons,masteries,appearance,...(testBase?{testBase}:{}),...(resourceColors?{resourceColors}:{}),...(bodyStress?.enabled?{bodyStressEnabled:true}:{})};
         }
         if(state.sheetStarter){
           const starter=state.sheetStarter;
@@ -663,7 +670,14 @@ function mutate(state, action, data, access) {
       const preset=!old&&data.preset?sheetPreset(data.preset):null;
       if(!old&&data.preset&&!preset) fail(400,'Modelo de ficha indisponível.');
       if(state.sheetModelVersion&&!old&&!master&&(data.templateId||data.preset||Boolean(data.dnd)!==(state.ruleset==='dnd-2024')))fail(400,'Crie o personagem com o modelo da campanha.');
-      const base=old||template||dnd||(preset?{layout:preset.fields,preset:preset.id,rollButtons:preset.rollButtons,masteries:preset.masteries}:structuredClone(state.sheetStarter||null));
+      const starterBase=!old&&!template&&!dnd&&!preset&&state.sheetStarter?(()=>{
+        const s=structuredClone(state.sheetStarter);
+        const resourceStyles=s.resourceColors?Object.fromEntries(Object.entries(s.resourceColors).map(([id,color])=>[id,{color}])):undefined;
+        const bodyStress=s.bodyStressEnabled?{enabled:true,mode:'simple',regions:{head:{value:0,limit:3},torso:{value:0,limit:3},leftArm:{value:0,limit:3},rightArm:{value:0,limit:3},leftLeg:{value:0,limit:3},rightLeg:{value:0,limit:3}}}:undefined;
+        delete s.resourceColors;delete s.bodyStressEnabled;
+        return {...s,...(resourceStyles?{resourceStyles}:{}),...(bodyStress?{bodyStress}:{})};
+      })():null;
+      const base=old||template||dnd||(preset?{layout:preset.fields,preset:preset.id,rollButtons:preset.rollButtons,masteries:preset.masteries}:starterBase);
       const values = Object.fromEntries(sheetFields(state,base).map(field => [
         field.id, str(data.values?.[field.id] ?? base?.values?.[field.id] ?? field.initial, 4000)
       ]));
@@ -1180,6 +1194,7 @@ export async function api(request,store) {
       if(data.sheetModel){
         row.state.sheetModelVersion=1;
         if(data.sheetModel==='blank')row.state.fields=[];
+        else if(data.sheetModel==='minimal')row.state.fields=structuredClone(minimalStarterFields);
         else if(data.sheetModel!=='standard'){
           const preset=sheetPreset(data.sheetModel);
           if(!preset)fail(400,'Modelo indisponível.');

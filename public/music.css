@@ -1,18 +1,18 @@
-.music-area{display:grid;gap:18px;min-width:0}
+.music-area{display:grid;gap:16px;min-width:0}
 .music-area [hidden]{display:none}
-.music-now-playing{padding:21px;border:1px solid #6a4f86;border-radius:13px;background:radial-gradient(ellipse at 100% 0,#56397552,transparent 65%),#211a2e}
+.music-now-playing{padding:18px 20px;border:1px solid var(--accent-border);border-radius:var(--radius-md);background:radial-gradient(ellipse at 100% 0,var(--accent-soft),transparent 65%),var(--bg-surface);box-shadow:var(--shadow-sm)}
 .music-now-heading,.music-section-heading,.music-repertoire-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
 .music-now-heading>div:first-child,.music-repertoire-heading>div:first-child{min-width:0}
-.music-overline{font-size:10px;line-height:1.4;letter-spacing:.11em;font-weight:700;color:#c5acd9;margin-bottom:6px}
-.music-now-playing h2{font-size:34px;overflow-wrap:anywhere;line-height:1.12}
-.music-playback-state{font-size:13px;line-height:1.5;color:#d1c3dd;margin-top:10px}
-.music-playback-state.is-transitioning{color:#e1c1ff}
-.music-previous{color:#a99ab9;margin-top:4px;font-size:12px;overflow-wrap:anywhere}
-.music-playback-controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:17px}
-.music-settings-summary{font-size:11px;color:#b7a5c7;margin-top:15px;line-height:1.6}
-.music-settings-summary span{margin-inline:5px;color:#766487}
-.music-library{display:grid;grid-template-columns:218px minmax(0,1fr);gap:14px;min-width:0;align-items:start}
-.music-session-panel,.music-repertoire-panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;min-width:0}
+.music-overline{font-size:10px;line-height:1.4;letter-spacing:.12em;font-weight:700;color:var(--accent);margin-bottom:5px;text-transform:uppercase}
+.music-now-playing h2{font-size:30px;overflow-wrap:anywhere;line-height:1.12}
+.music-playback-state{font-size:13px;line-height:1.5;color:var(--text-secondary);margin-top:8px}
+.music-playback-state.is-transitioning{color:var(--accent)}
+.music-previous{color:var(--muted);margin-top:4px;font-size:12px;overflow-wrap:anywhere}
+.music-playback-controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.music-settings-summary{font-size:11px;color:var(--muted);margin-top:12px;line-height:1.6}
+.music-settings-summary span{margin-inline:5px;color:var(--border-strong)}
+.music-library{display:grid;grid-template-columns:224px minmax(0,1fr);gap:14px;min-width:0;align-items:start}
+.music-session-panel,.music-repertoire-panel{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:var(--radius-md);min-width:0}
 .music-section-heading{padding:15px 13px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line)}
 .music-section-heading h2{font:600 14px 'DM Sans',sans-serif}
 .music-session-list{list-style:none;padding:7px;margin:0;display:grid;gap:4px;max-height:560px;overflow:auto}

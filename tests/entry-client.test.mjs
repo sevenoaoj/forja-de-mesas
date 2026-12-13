@@ -68,6 +68,7 @@ test('convite abre escolha, seleção abre só ficha própria e ocultação revo
     .replace("'./media.mjs'",JSON.stringify(new URL('../media.mjs',import.meta.url).href))
     .replace("'./journal.mjs'",JSON.stringify(new URL('../public/journal.mjs',import.meta.url).href))
     .replace("'./sheet-templates.mjs'",JSON.stringify(new URL('../public/sheet-templates.mjs',import.meta.url).href))
+    .replace("'./sheet-builder.mjs'",JSON.stringify(moduleURL(await readFile(new URL('../public/sheet-builder.mjs',import.meta.url),'utf8'))))
     .replace("'./sheet-history-controller.mjs'",JSON.stringify(new URL('../public/sheet-history-controller.mjs',import.meta.url).href))
     .replace("'./audio.mjs'",JSON.stringify(audio)).replace("'./music.mjs'",JSON.stringify(new URL('../public/music.mjs',import.meta.url).href)).replace("'./table.mjs'",JSON.stringify(table))
     .replace("'./table-model.mjs'",JSON.stringify(new URL('../table-model.mjs',import.meta.url).href));
@@ -145,6 +146,9 @@ test('convite abre escolha, seleção abre só ficha própria e ocultação revo
     await waitFor(()=>main.innerHTML.includes('<h1>Heroína nova</h1>'));
     assert.ok(main.innerHTML.includes('data-sheet-inline'));
     assert.ok(!main.innerHTML.includes('data-act="sheetMode"'));
+    assert.ok(main.innerHTML.includes('data-act="sheetEditToggle"'));
+    assert.ok(!main.innerHTML.includes('Adicionar atributo'));
+    dispatch('click',new Element({act:'sheetEditToggle'}));
     assert.ok(main.innerHTML.includes('Adicionar atributo'));
     assert.ok(main.innerHTML.includes('Adicionar recurso'));
     const hero=rows.get(master.id).state.characters.find(c=>c.name==='Heroína nova');
@@ -207,7 +211,7 @@ test('convite abre escolha, seleção abre só ficha própria e ocultação revo
     dispatch('submit',placeItemForm,{submitter:new Element()});await waitFor(()=>rows.get(master.id).state.tokens.some(t=>t.kind==='item'&&t.name==='Um achado'));
     const masterDrop=rows.get(master.id).state.tokens.find(t=>t.kind==='item');assert.equal(masterDrop.hidden,true);assert.equal(masterDrop.loot.quantity,2);
 
-    dispatch('click',new Element({act:'character',id:hero.id}));assert.ok(main.innerHTML.includes('Visualização padronizada'));assert.ok(!main.innerHTML.includes('data-sheet-leaf='));
+    dispatch('click',new Element({act:'character',id:hero.id}));assert.ok(main.innerHTML.includes('sheet-stage'));assert.ok(!main.innerHTML.includes('data-sheet-leaf='));
     dispatch('click',new Element({act:'gmResourceEdit'}));
     const resourceDialog=document.querySelector('#dialog'),privateForm=new Element({form:'gmResourceSave'});
     privateForm.inDialog=true;privateForm.values={id:hero.id,name:'Fôlego',color:'#bb4499',current:'50',maximum:'10'};
@@ -263,10 +267,8 @@ test('convite abre escolha, seleção abre só ficha própria e ocultação revo
     assert.equal(rows.get(campaign.id).state.audio.track.title,'Escolha do mestre');
     dispatch('click',new Element({act:'nav',id:'sheets'}));
     dispatch('click',new Element({act:'character'}));
-    assert.ok(document.querySelector('#dialog-content').innerHTML.includes('Os Herdeiros do Destino'));
-    const preset=new Element();preset.value='herdeiros-destino';preset.matches=selector=>selector==='[data-character-preset]';
-    const changed=new Event('change');Object.defineProperty(changed,'target',{value:preset});document.querySelector('#dialog').dispatchEvent(changed);
-    assert.ok(document.querySelector('#dialog-content').innerHTML.includes('value-hd-power'));
+    assert.ok(!document.querySelector('#dialog-content').innerHTML.includes('Os Herdeiros do Destino'));
+    assert.ok(!document.querySelector('#dialog-content').innerHTML.includes('D&D 2024'));
     const heirForm=new Element({form:'character'});heirForm.inDialog=true;
     heirForm.values={id:'',preset:'herdeiros-destino',name:'Anuki',concept:'Dobrador de água',presentation:'narrative',color:'rose','value-hd-age':'22','value-hd-power':'2','value-hd-cunning':'0','value-hd-essence':'1','value-hd-bending':'Água (sangue)','value-hd-story':'Uma história longa.\nCom parágrafos e descobertas.'};
     dispatch('submit',heirForm,{submitter:new Element()});
@@ -454,7 +456,7 @@ test('convite abre escolha, seleção abre só ficha própria e ocultação revo
     const floating=document.querySelector('#master-soundboard');assert.equal(floating.hidden,false);
     assert.ok(floating.querySelector('[data-sound-dock-body]').innerHTML.includes('soundPlay'));
     dispatch('click',new Element({act:'soundPlay',id:'bell'}));await waitFor(()=>rows.get(restored.id).state.audio?.cues?.some(c=>c.sound==='bell'));
-    assert.ok(main.innerHTML.includes('Fichas universais'));
+    assert.ok(main.innerHTML.includes('Fichas &amp; NPCs')||main.innerHTML.includes('Fichas & NPCs'));
     dispatch('click',new Element({act:'soundboardOpen'}));assert.ok(main.innerHTML.includes('data-act="soundboardTab"'));
     dispatch('click',new Element({act:'soundboardTab',id:'packs'}));assert.ok(main.innerHTML.includes('kenney-rpg'));assert.ok(main.innerHTML.includes('Baixar e ativar'));
     dispatch('click',new Element({act:'soundboardSessionNew'}));const soundSession=new Element({form:'soundboardSession'});soundSession.inDialog=true;soundSession.values={name:'Caverna preparada'};

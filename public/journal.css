@@ -1,1 +1,32 @@
-.journal-toolbar{display:flex;gap:16px;align-items:end;margin:0 0 22px}.journal-toolbar>label:first-child{flex:1}.journal-toolbar label{display:grid;gap:7px}.journal-toolbar input,.journal-toolbar select{min-height:42px}.journal-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));align-items:start;gap:18px}.journal-entry{border-top:3px solid #9e82e6;min-width:0}.journal-entry.journal-clue{border-top-color:#efc576}.journal-entry.journal-character{border-top-color:#ef94bb}.journal-entry.journal-place{border-top-color:#74c9b4}.journal-entry.journal-quest{border-top-color:#8ebcff}.journal-entry>header{display:flex;gap:16px;justify-content:space-between;align-items:start}.journal-entry h2{margin:0;font-size:1.25rem;overflow-wrap:anywhere}.journal-meta{color:var(--muted,#bcb4c9);font-size:.78rem;margin:0 0 6px}.journal-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}.journal-secret{border:1px dashed #9e82e680;border-radius:10px;padding:12px;margin:14px 0}.journal-secret summary{cursor:pointer;color:#cfb9ff}.journal-secret label{display:grid;gap:8px;margin-top:14px}.journal-entry>footer{display:grid;gap:12px;border-top:1px solid #ffffff15;padding-top:14px;margin-top:18px}.journal-sharing{font-size:.78rem;color:#92dcc6}.journal-sharing.is-private{color:#cfb9ff}.journal-entry .actions{flex-wrap:wrap}.journal-recipients{border:1px solid #ffffff25;border-radius:10px;padding:12px;display:flex;flex-wrap:wrap;gap:12px}.journal-recipients .muted{flex-basis:100%;margin:0}.journal-empty{grid-column:1/-1;text-align:center;padding:36px}.journal-empty p{color:var(--muted,#bcb4c9)}@media(max-width:600px){.journal-toolbar{align-items:stretch;flex-direction:column;gap:10px}.journal-grid{gap:12px}.journal-entry .actions>.btn{flex:1}.journal-entry{padding:16px}}
+.journal-toolbar{display:flex;gap:12px;align-items:end;margin:0 0 18px;padding:12px 14px;background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:var(--radius-md)}
+.journal-toolbar>label:first-child{flex:1}
+.journal-toolbar label{display:grid;gap:6px}
+.journal-toolbar input,.journal-toolbar select{min-height:38px}
+.journal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));align-items:start;gap:14px}
+.journal-entry{border-top:3px solid var(--accent);min-width:0;transition:border-color .14s}
+.journal-entry:hover{border-color:var(--border-default);border-top-color:var(--accent)}
+.journal-entry.journal-clue{border-top-color:var(--private)}
+.journal-entry.journal-character{border-top-color:#f472b6}
+.journal-entry.journal-place{border-top-color:var(--live)}
+.journal-entry.journal-quest{border-top-color:var(--info)}
+.journal-entry>header{display:flex;gap:12px;justify-content:space-between;align-items:start}
+.journal-entry h2{margin:0;font-size:1.2rem;font-family:var(--font-sans);font-weight:650;overflow-wrap:anywhere}
+.journal-meta{color:var(--muted);font-size:11px;margin:0 0 4px}
+.journal-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.68;color:var(--text-secondary)}
+.journal-secret{border:1px dashed var(--private-border);background:var(--private-soft);border-radius:var(--radius-sm);padding:10px 12px;margin:12px 0}
+.journal-secret summary{cursor:pointer;color:var(--private-text);font-weight:600;font-size:12px}
+.journal-secret label{display:grid;gap:6px;margin-top:10px}
+.journal-entry>footer{display:grid;gap:10px;border-top:1px solid var(--border-subtle);padding-top:12px;margin-top:14px}
+.journal-sharing{font-size:11px;font-weight:600;color:var(--live-text)}
+.journal-sharing.is-private{color:var(--private-text)}
+.journal-entry .actions{flex-wrap:wrap}
+.journal-recipients{border:1px solid var(--border-subtle);background:var(--bg-elevated);border-radius:var(--radius-sm);padding:10px 12px;display:flex;flex-wrap:wrap;gap:10px}
+.journal-recipients .muted{flex-basis:100%;margin:0}
+.journal-empty{grid-column:1/-1;text-align:center;padding:36px}
+.journal-empty p{color:var(--muted)}
+@media(max-width:600px){
+  .journal-toolbar{align-items:stretch;flex-direction:column;gap:10px}
+  .journal-grid{gap:12px}
+  .journal-entry .actions>.btn{flex:1}
+  .journal-entry{padding:14px}
+}
