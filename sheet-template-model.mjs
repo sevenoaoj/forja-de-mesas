@@ -1,5 +1,5 @@
 import {sheetFields,parseDiceFormula,resolveSheetFormula,rollFormulaLimit} from './model.mjs';
-import {sheetAppearance,validateSheetAppearance} from './sheet-layout.mjs';
+import {sheetAppearance,validateSheetAppearance,bentoPresets} from './sheet-layout.mjs';
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const text=(value,max)=>typeof value==='string'?value.trim().slice(0,max):'';
 const name=value=>{const result=text(value,80);if(!result)fail(400,'Informe o nome do modelo.');return result;};
@@ -30,6 +30,11 @@ function validResourceColors(value,counters){
  }
  return Object.keys(out).length?out:undefined;
 }
+function validMosaicPreset(value){
+ if(value===undefined||value===null||value==='')return undefined;
+ if(typeof value!=='string'||!Object.hasOwn(bentoPresets,value))fail(400,'Modelo de mosaico inválido.');
+ return value;
+}
 function canonical(value){
  if(!value||typeof value!=='object'||Array.isArray(value))fail(400,'Modelo inválido.');
  if(!Array.isArray(value.fields)||!value.fields.length||value.fields.length>100)fail(400,'O modelo precisa ter de 1 a 100 campos.');
@@ -49,7 +54,8 @@ function canonical(value){
  const testBase=validTestBase(value.testBase);
  const resourceColors=validResourceColors(value.resourceColors,counters);
  const bodyStressEnabled=value.bodyStressEnabled===true;
- const result={name:name(value.name),description:text(value.description,500),fields,skills,abilities,rollButtons,masteries,...(testBase?{testBase}:{}),...(resourceColors?{resourceColors}:{}),...(bodyStressEnabled?{bodyStressEnabled}:{})};
+ const mosaicPreset=validMosaicPreset(value.mosaicPreset);
+ const result={name:name(value.name),description:text(value.description,500),fields,skills,abilities,rollButtons,masteries,...(testBase?{testBase}:{}),...(resourceColors?{resourceColors}:{}),...(bodyStressEnabled?{bodyStressEnabled}:{}),...(mosaicPreset?{mosaicPreset}:{})};
  if(value.appearance){result.appearance=validateSheetAppearance(value.appearance,{fields},{...draft,masteries,rollButtons});result.appearance.version=0;}
  if(new TextEncoder().encode(JSON.stringify(result)).length>65536)fail(413,'O modelo excede 64 KB. Reduza descrições ou quantidade de itens.');return result;
 }
@@ -66,13 +72,15 @@ export function normalizeSheetStarter(fields,starter={}){
  const testBase=validTestBase(starter.testBase);
  const resourceColors=validResourceColors(starter.resourceColors,counters);
  const bodyStressEnabled=starter.bodyStressEnabled===true;
- return {skills,abilities,rollButtons,masteries,...(testBase?{testBase}:{}),...(resourceColors?{resourceColors}:{}),...(bodyStressEnabled?{bodyStressEnabled}:{})};
+ const mosaicPreset=validMosaicPreset(starter.mosaicPreset);
+ return {skills,abilities,rollButtons,masteries,...(testBase?{testBase}:{}),...(resourceColors?{resourceColors}:{}),...(bodyStressEnabled?{bodyStressEnabled}:{}),...(mosaicPreset?{mosaicPreset}:{})};
 }
 export function sheetTemplateCharacter(template){
  const value=canonical(template);
  const resourceStyles=value.resourceColors?Object.fromEntries(Object.entries(value.resourceColors).map(([id,color])=>[id,{color}])):undefined;
  const bodyStress=value.bodyStressEnabled?{enabled:true,mode:'simple',regions:{head:{value:0,limit:3},torso:{value:0,limit:3},leftArm:{value:0,limit:3},rightArm:{value:0,limit:3},leftLeg:{value:0,limit:3},rightLeg:{value:0,limit:3}}}:undefined;
- return {layout:structuredClone(value.fields),skills:value.skills,abilities:value.abilities,rollButtons:value.rollButtons,masteries:value.masteries,...(value.testBase?{testBase:value.testBase}:{}),...(resourceStyles?{resourceStyles}:{}),...(bodyStress?{bodyStress}:{}),...(value.appearance?{appearance:value.appearance}:{})};
+ const appearance=value.appearance||(value.mosaicPreset?sheetAppearance({fields:value.fields,sheetStarter:{mosaicPreset:value.mosaicPreset}},{layout:value.fields,values:Object.fromEntries(value.fields.map(f=>[f.id,f.initial])),skills:value.skills,abilities:value.abilities,rollButtons:value.rollButtons,masteries:value.masteries,bodyStress}):undefined);
+ return {layout:structuredClone(value.fields),skills:value.skills,abilities:value.abilities,rollButtons:value.rollButtons,masteries:value.masteries,...(value.testBase?{testBase:value.testBase}:{}),...(resourceStyles?{resourceStyles}:{}),...(bodyStress?{bodyStress}:{}),...(appearance?{appearance}:{})};
 }
 export function sheetTemplatesView(state,access){const lib=library(state);return {version:lib.version,items:lib.items.filter(item=>mayRead(item,access)).map(item=>{const {owner,...data}=item;return {...data,canEdit:mayEdit(item,access)};})};}
 export function exportSheetTemplate(template){return {format:'forja-sheet-template',version:1,template:canonical(template)};}
@@ -114,6 +122,7 @@ export function mutateSheetTemplates(state,action,data,access){
    if(!normalized.testBase)delete item.testBase;
    if(!normalized.resourceColors)delete item.resourceColors;
    if(!normalized.bodyStressEnabled)delete item.bodyStressEnabled;
+   if(!normalized.mosaicPreset)delete item.mosaicPreset;
   }
   else{if(typeof data.shared!=='boolean')fail(400,'Compartilhamento inválido.');item.name=name(data.name);item.description=text(data.description,500);item.shared=data.shared;item.version++;}
  }

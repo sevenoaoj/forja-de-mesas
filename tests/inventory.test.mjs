@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mutateInventory,inventoryView} from '../inventory-model.mjs';
+import {resolveBagLayout,autoPackBag,defaultBagConfig} from '../inventory-bag-model.mjs';
 import {publicState} from '../access.mjs';
 import {newCampaign} from '../model.mjs';
-import {renderInventory,itemDetails,sheetInventory} from '../public/inventory.mjs';
+import {renderInventory,itemDetails,sheetInventory,itemEditor} from '../public/inventory.mjs';
 import {renderJournal} from '../public/journal.mjs';
 import {api} from '../api.mjs';
 const master={master:true},alice={memberId:'alice'},bob={memberId:'bob'};
@@ -100,4 +101,46 @@ test('consumível antigo volta à mochila e pode ser usado pelo cartão da ficha
  assert.match(card,/Consumir 1 uso/);assert.doesNotMatch(card,/data-act="itemEquip"/);
  mutateInventory(state,'itemUse',{id:item.id,version:item.version,delta:-1},alice);
  assert.equal(inventoryView(state,alice)[0].uses,5);
+});
+
+test('mochila espacial valida tamanho, rotação, colisão, sobras e opção sem limite do mestre',()=>{
+ const state=seed();
+ mutateInventory(state,'itemSave',{name:'Espada Longa',kind:'weapon',size:{w:1,h:3},weight:2},master);
+ mutateInventory(state,'itemSave',{name:'Cota de Malha',kind:'armor',size:{w:2,h:3},weight:8},master);
+ assert.throws(()=>mutateInventory(state,'itemSave',{name:'Gigante',kind:'gear',size:{w:9,h:1}},master),/Tamanho/);
+ const [sword,armor]=state.inventory;
+ mutateInventory(state,'itemGrant',{id:sword.id,version:sword.version,characterId:'a',quantity:1},master);
+ mutateInventory(state,'itemGrant',{id:armor.id,version:armor.version,characterId:'a',quantity:1},master);
+ const [aSword,aArmor]=state.inventory.filter(e=>e.characterId==='a');
+
+ mutateInventory(state,'itemLayout',{characterId:'a',positions:[{id:aSword.id,x:0,y:0,rotated:true},{id:aArmor.id,x:4,y:0,rotated:false}]},alice);
+ assert.deepEqual(state.inventory.find(e=>e.id===aSword.id).bagPos,{x:0,y:0,rotated:true});
+
+ assert.throws(()=>mutateInventory(state,'itemLayout',{characterId:'a',positions:[{id:aArmor.id,x:1,y:0,rotated:false}]},alice),/colide|ocupado/);
+ assert.throws(()=>mutateInventory(state,'itemLayout',{characterId:'a',positions:[{id:aSword.id,x:0,y:1,rotated:false}]},bob),/própria mochila/);
+
+ const tight=resolveBagLayout([aSword,aArmor,{id:'x1',kind:'armor',size:{w:3,h:3}},{id:'x2',kind:'armor',size:{w:3,h:3}}],{cols:4,rows:4,unlimited:false});
+ assert.ok(tight.overflow.length>0);
+ const free=resolveBagLayout([aSword,aArmor,{id:'x1',kind:'armor',size:{w:3,h:3}},{id:'x2',kind:'armor',size:{w:3,h:3}}],{cols:4,rows:4,unlimited:true});
+ assert.equal(free.overflow.length,0);
+ assert.ok(free.rows>4);
+
+ const packed=autoPackBag([aSword,aArmor],defaultBagConfig(state.characters[0],state));
+ assert.equal(packed.positions.length,2);
+ assert.equal(packed.overflow.length,0);
+
+ assert.throws(()=>mutateInventory(state,'bagGridConfig',{bagGrid:{cols:8,rows:6,unlimited:true}},alice),/Somente o mestre/);
+ mutateInventory(state,'bagGridConfig',{bagGrid:{cols:8,rows:6,unlimited:true}},master);
+ assert.equal(defaultBagConfig(state.characters[0],state).unlimited,true);
+
+ const forgeUi={...ui,input:(n,l,v)=>'<input name="'+n+'" value="'+(v??'')+'">',area:(n,l,v)=>'<textarea name="'+n+'">'+(v??'')+'</textarea>',select:(n)=>'<select name="'+n+'"></select>',submit:l=>'<button type="submit">'+l+'</button>'};
+ const forgeHtml=itemEditor(null,{master:true,state},forgeUi);
+ assert.ok(forgeHtml.includes('forge-layout'));
+ assert.ok(forgeHtml.includes('data-forge-archetype="weapon"'));
+ assert.ok(forgeHtml.includes('data-forge-preview'));
+ assert.ok(forgeHtml.includes('grantCharacterId'));
+ const bagHtml=sheetInventory(state.characters[0],{master:true,state},ui);
+ assert.ok(bagHtml.includes('data-bag-grid'));
+ assert.ok(bagHtml.includes('Sem limite'));
+ assert.ok(bagHtml.includes('Auto-organizar'));
 });

@@ -440,12 +440,13 @@ function mutate(state, action, data, access) {
           if(data.value.length>limit||data.property==='name'&&!data.value.trim())fail(400,'Preencha o campo e respeite o limite de '+limit+' caracteres.');
           entry[data.property]=data.value.trim();
         }
-      }else if(['name','concept','color'].includes(data.property)){
-        if(character[data.property]!==data.before)fail(409,'Este campo mudou em outra aba. Atualize a ficha antes de salvar.');
+      }else if(['name','concept','color','notes'].includes(data.property)){
+        const currentVal=String(character[data.property]??'');
+        if(currentVal!==String(data.before??''))fail(409,'Este campo mudou em outra aba. Atualize a ficha antes de salvar.');
         if(data.property==='name'&&(!str(data.value,80)))fail(400,'Informe o nome do personagem.');
         if(data.property==='color'&&!colors.includes(data.value))fail(400,'Cor inválida.');
         if(data.property==='color'&&character.appearance?.options?.accent===characterColorHex(character.color))character.appearance={...character.appearance,version:(character.appearance.version||0)+1,options:{...character.appearance.options,accent:characterColorHex(data.value)}};
-        character[data.property]=data.property==='color'?data.value:str(data.value,80);
+        character[data.property]=data.property==='color'?data.value:data.property==='notes'?str(data.value,4000):str(data.value,80);
       }else{
         const field=sheetFields(state,character).find(f=>f.id===data.field);
         if(!field)fail(400,'Campo indisponível.');

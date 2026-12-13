@@ -46,3 +46,24 @@ test('refluxo acompanha alturas e telas menores; movimento reduzido não anima',
  assert.ok(f.packing.layout.positions.every(p=>p.x===0&&p.width===400));
  assert.equal(f.packing.preview('last',-100,200),null);f.packing.dispose();
 });
+test('grade Bento de 12 colunas empacota proporções 3/4/6/8/12 sem sobreposição e suporta previewSpan',()=>{
+ const items=[{id:'hero',height:140,span:4},{id:'res',height:140,span:4},{id:'rolls',height:140,span:4},{id:'attr',height:180,span:6},{id:'skills',height:300,span:6},{id:'kpi',height:100,span:3}];
+ const layout=packSheetBlocks(items,1200,12,12);
+ assert.equal(layout.columns,12);
+ assert.equal(layout.positions.length,6);
+ for(const [i,a] of layout.positions.entries()){
+  assert.ok(a.x>=0&&a.x+a.width<=1200.001);
+  for(const b of layout.positions.slice(i+1))assert.ok(a.x+a.width<=b.x||b.x+b.width<=a.x||a.y+a.height<=b.y||b.y+b.height<=a.y);
+ }
+ const nodes=items.map(item=>({dataset:{sheetLeaf:item.id,span:String(item.span)},style:{},offsetHeight:item.height,getBoundingClientRect(){return {left:parseFloat(this.style.left)||0,top:parseFloat(this.style.top)||0,width:parseFloat(this.style.width)||300,height:this.offsetHeight};},animate(){return {cancel(){}};}}));
+ const container={querySelectorAll:()=>nodes,classList:{add(){}},style:{},getBoundingClientRect(){return {left:0,top:0,width:1200,height:600};}};
+ const packing=createSheetPacking(container,{settings:()=>({columns:12,gap:12}),reducedMotion:()=>true,viewportWidth:()=>1400});
+ assert.equal(packing.layout.columns,12);
+ const beforeWidth=packing.layout.positions.find(p=>p.id==='hero').width;
+ packing.previewSpan('hero',8);
+ const widerWidth=packing.layout.positions.find(p=>p.id==='hero').width;
+ assert.ok(widerWidth>beforeWidth*1.8);
+ packing.cancel();
+ assert.equal(packing.layout.positions.find(p=>p.id==='hero').width,beforeWidth);
+ packing.dispose();
+});

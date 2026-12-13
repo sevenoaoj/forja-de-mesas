@@ -1,7 +1,8 @@
 import {clockPanel,clockEditor,recapPanel,recapEditor} from './session-log-ui.mjs';
 import {lootPlacement,lootPreview,createLootRewards,flyRewardToInventory} from './loot.mjs';
 import {renderSheetResource,sheetColorsForm,sheetColorsPayload,createResourceAnimations} from './sheet-resources.mjs';
-import {phoneClick,preparePhonePhotos,updateReadingFields,renderInventory,sheetInventory,itemEditor,itemGrantForm,itemDetails,itemManageForm,itemPortrait,itemTheme,updateItemAccent} from './inventory.mjs';
+import {phoneClick,preparePhonePhotos,updateReadingFields,updateForgePreview,renderInventory,sheetInventory,itemEditor,itemGrantForm,itemDetails,itemManageForm,itemPortrait,itemTheme,updateItemAccent} from './inventory.mjs';
+import {createInventoryBag} from './inventory-bag.mjs';
 import {createSheetHistoryController} from './sheet-history-controller.mjs';
 import {createAccessStorage,restoreCampaignIdentity,encodeAccessCode,decodeAccessCode} from './player-access.mjs';
 import {createInlineSheetEditor} from './sheet-inline.mjs';
@@ -14,6 +15,7 @@ import {createSheetMosaic,renderSheetMosaic,renderSheetLayoutEditor,sheetThemeSt
 import {mountVaultCanvas,prepSession,prepList,renderGmScreen,renderGmCards,gmCardEditor,gmTableRow,combatAudience,gmCategories,visibleGmCards,gmPartyFieldsEditor,initiativeRollSpec,rollDiceFormulaLocal} from './gm-screen.mjs';
 import {createDiceDisplay,createNarrationDisplay,rollVisibilityOptions,rollVisibilityBadge,canRepeatRoll,repeatRollPayload} from './rolls.mjs';
 import {createCinematicStage} from './cinematic.mjs';
+import {renderCinematicStudio,updateCinematicStudioPreview} from './cinematic-studio.mjs';
 import {narrationComposer,narrationFormData,updateNarrationComposer} from './narration.mjs';
 import {dndCatalog,dndAbilities,dndClasses,dndBackgrounds,dndWeapons,dndModifier,dndDerived,dndBook,dndAttribution,dndCharacterSpellSlots} from './dnd.mjs';
 import {dndCreation,dndFormData,updateDndCreation,dndCatalogShell,renderDndResults} from './dnd-ui.mjs';
@@ -75,7 +77,7 @@ let page = 'home';
 let audioPane='music';
 let gmView={query:'',category:'all'},gmIdentity='';
 let backupDownloading=false;
-let inventoryView={scope:'',query:''};
+let inventoryView={scope:'',query:'',kind:'all',mode:'bag'};
 let journalView={query:'',kind:'all',collapsed:[]},journalIdentity='';
 const gmNoteDrafts=new Map();
 const gmDraftKey=id=>'forja.gmNoteDraft.'+id;
@@ -128,6 +130,14 @@ let checkStamp='';
 let sceneSelectionVersion=0,scenePanelSignature='';
 let gmSceneId='',sceneUI={open:false,session:'all',query:''};
 const sheetMosaic=createSheetMosaic({render,report:toast});
+const inventoryBag=createInventoryBag({
+  getState:()=>current.state,
+  onMove:(characterId,positions)=>action('itemLayout',{characterId,positions}),
+  onEquip:(item,equipped)=>action('itemManage',{id:item.id,version:item.version,equipped,quantity:item.quantity,notes:item.notes||''}),
+  onOpen:id=>handlers.itemOpen(id),
+  onAutoPack:async(characterId,positions)=>{await action('itemLayout',{characterId,positions});toast('Mochila organizada automaticamente.');},
+  report:toast
+});
 const resourceAnimations=createResourceAnimations();
 const diceDisplay=createDiceDisplay($('#dice-display'));
 let preloadSession=null,preloadStatus=null;
@@ -808,7 +818,39 @@ function sheetFreeDice(character){
     '<button class="btn primary sheet-roll-button" type="submit">'+svg('dice')+'Rolar dados</button></form>';
 }
 function sheetModuleContent(id,character,state){
-  if(id.startsWith('field:')){const field=sheetFields(state,character).find(field=>field.id===id.slice(6));return field?sheetFieldValue(character,field):'';}
+  const fields=sheetFields(state,character);
+  if(id==='hero'){
+    return '<div class="mosaic-hero"><div class="mosaic-hero-media">'+sheetPortraitMarkup(character)+(sheetView.editing?button(character.portrait?'Trocar retrato':'Enviar retrato','sheetPortrait','small'):'')+'</div><div class="mosaic-hero-info">'+inlineIdentity(character)+(character.dnd?'<div class="actions">'+button('Regras e magias','dndReference','small','',character.id)+button('Descansar','dndRest','small','',character.id)+'</div>':'')+'</div></div>';
+  }
+  if(id==='group:attributes'){
+    const nums=fields.filter(f=>f.type==='number');
+    return nums.length?'<div class="stat-grid">'+nums.map(field=>sheetFieldValue(character,field)).join('')+'</div>':'<p class="muted">Nenhum atributo numérico nesta ficha.</p>';
+  }
+  if(id==='group:resources'){
+    const counters=fields.filter(f=>f.type==='counter');
+    return counters.length?'<div class="mosaic-resources-stack">'+counters.map(field=>sheetFieldValue(character,field)).join('')+'</div>':'<p class="muted">Nenhum recurso configurado nesta ficha.</p>';
+  }
+  if(id.startsWith('section:')){
+    const name=id.slice(8);
+    const groupFields=fields.filter(f=>(String(f.group||'Geral').trim()||'Geral')===name);
+    if(!groupFields.length)return '<p class="muted">Nenhum campo nesta seção.</p>';
+    const nums=groupFields.filter(f=>f.type==='number');
+    const others=groupFields.filter(f=>f.type!=='number');
+    return (nums.length?'<div class="stat-grid">'+nums.map(field=>sheetFieldValue(character,field)).join('')+'</div>':'')+others.map(field=>sheetFieldValue(character,field)).join('');
+  }
+  if(id==='inventory'){
+    const items=(state.inventory||[]).filter(i=>i.characterId===character.id);
+    const list=items.length?'<ul class="mosaic-inventory-list">'+items.slice(0,12).map(item=>'<li><strong>'+esc(item.name)+'</strong><span class="mosaic-inv-meta">'+(item.quantity>1?'×'+item.quantity:'')+(item.weight?' · '+item.weight+' kg':'')+'</span></li>').join('')+'</ul>'+(items.length>12?'<p class="muted">+'+(items.length-12)+' itens no inventário completo.</p>':''):'<p class="muted">Nenhum item carregado.</p>';
+    return list+'<div class="actions"><button type="button" class="btn small ghost" data-act="sheetSection" data-id="inventory">Abrir inventário completo ›</button></div>';
+  }
+  if(id==='stress'){
+    return bodyStressPanel(character)||'<p class="muted">Estresse corporal desativado nesta ficha.</p>';
+  }
+  if(id==='notes'){
+    const text=String(character.notes||'');
+    return '<div class="mosaic-notes">'+inlineValue(character,'','long',text,'<p class="mosaic-notes-text'+(text?'':' is-empty')+'">'+esc(text||'Clique para anotar pistas, munição, efeitos ou lembretes da sessão...')+'</p>','notas rápidas','notes')+'</div>';
+  }
+  if(id.startsWith('field:')){const field=fields.find(field=>field.id===id.slice(6));return field?sheetFieldValue(character,field):'';}
   if(id==='identity')return '<div class="mosaic-identity">'+inlineIdentity(character)+(character.dnd?button('Regras e magias','dndReference','small','',character.id)+button('Descansar','dndRest','small','',character.id):'')+'</div>';
   if(id==='portrait')return '<div class="mosaic-portrait">'+sheetPortraitMarkup(character)+(sheetView.editing?button(character.portrait?'Trocar retrato':'Enviar retrato','sheetPortrait','small'):'')+'</div>';
   if(id==='skills')return (sheetView.editing?button('Nova perícia','sheetSkill','small','plus'):'')+input('sheet-search','Buscar perícia',sheetView.query,'search','data-skill-search autocomplete="off" placeholder="Nome da perícia"')+'<label class="check skill-filter"><input type="checkbox" data-skill-favorites '+(sheetView.favorites?'checked':'')+'> Favoritas primeiro</label><div id="sheet-skills">'+sheetSkillList(character,state)+'</div>';
@@ -993,15 +1035,15 @@ function sheets(state) {
     linkedNotes+
     '</div></details>';
   const toolbar='<div class="sheet-toolbar"><div class="sheet-toolbar-left">'+button(gmView.sheetReturn===character.id?'‹ Escudo':'‹ Fichas','sheetBack','ghost small')+sectionBar+'</div><div class="actions">'+
-    (activeSection==='sheet'?'<button type="button" class="btn small '+(sheetView.editing?'primary':'')+'" data-act="sheetEditToggle" aria-pressed="'+Boolean(sheetView.editing)+'">'+(sheetView.editing?'Concluir edição':'Editar ficha')+'</button><span class="sheet-layout-switch">'+viewButton('standard','Padrão')+viewButton('custom','Mosaico')+'</span>':'')+
+    (activeSection==='sheet'?'<button type="button" class="btn small '+(sheetView.editing?'primary':'')+'" data-act="sheetEditToggle" aria-pressed="'+Boolean(sheetView.editing)+'">'+(sheetView.editing?'Concluir edição':'Editar ficha')+'</button>'+(custom&&!sheetMosaic.editing?button('Personalizar mosaico','sheetLayoutBegin','small'):'')+'<span class="sheet-layout-switch">'+viewButton('standard','Padrão')+viewButton('custom','Mosaico')+'</span>':'')+
     moreMenu+'</div></div>';
   const editing=custom&&sheetView.editing?'<div class="actions mosaic-data-actions">'+button('Personalizar campos','sheetFields','small')+button('Adicionar atributo','sheetFields','small','plus','number')+button('Adicionar recurso','sheetFields','small','plus','counter')+button(character.portrait?'Trocar retrato':'Enviar retrato','sheetPortrait','small')+'</div>':'';
   let bodyContent='';
-  if(activeSection==='inventory'&&canFull) bodyContent=sheetInventory(character,currentView(),gmUI());
+  if(activeSection==='inventory'&&canFull) bodyContent=sheetInventory(character,currentView(),gmUI(),inventoryView);
   else if(activeSection==='stress'&&canFull) bodyContent=bodyStressPanel(character);
   else if(activeSection==='gm'&&current.master) bodyContent=gmResourcePanel(state,character);
   else bodyContent=(sheetView.editing?'<p class="sheet-view-note is-editing">Modo edição ativo · Clique nos valores para editar ou use os botões para adicionar perícias, atributos e habilidades.</p>':'')+
-    (custom?editing+(sheetMosaic.editing?renderSheetLayoutEditor(state,character,sheetMosaic.appearance,sheetMosaic.canUndo):'')+renderSheetMosaic(state,character,sheetMosaic.appearance,{editing:sheetMosaic.editing,renderModule:id=>sheetModuleContent(id,character,state)}):
+    (custom?editing+(sheetMosaic.editing?renderSheetLayoutEditor(state,character,sheetMosaic.appearance,sheetMosaic.canUndo,sheetMosaic.canRedo):'')+renderSheetMosaic(state,character,sheetMosaic.appearance,{editing:sheetMosaic.editing,renderModule:id=>sheetModuleContent(id,character,state)}):
     '<div class="sheet-stage theme-'+esc(character.color)+'" style="'+sheetThemeStyle(state,character)+'" aria-label="Ficha de '+esc(character.name)+'">'+sheetGeneral(character,state)+sheetCompetencies(character,state)+sheetDice(character,state)+'</div>');
   return toolbar+campaignThemeStart(state,true)+bodyContent+'</div>';
 }
@@ -1153,7 +1195,7 @@ function render() {
   if(!credentials) {updateSceneStatusPill();renderLobby();return;}
   if (!current.master && page==='shield') page='home';
   const {state} = current;
-  if(journalIdentity!==current.id){journalIdentity=current.id;inventoryView={scope:'',query:''};journalView={query:'',kind:'all',collapsed:[]};}
+  if(journalIdentity!==current.id){journalIdentity=current.id;inventoryView={scope:'',query:'',kind:'all',mode:'bag'};journalView={query:'',kind:'all',collapsed:[]};}
   if (sheetId&&!current.master&&!state.characters.some(character=>character.id===sheetId&&character.access==='full')) sheetId='';
   $('#campaign-name').textContent = state.name;
   const ci=$('#campaign-icon');if(ci)ci.innerHTML=campaignIconMarkup(state.icon);
@@ -1179,6 +1221,7 @@ function render() {
   scenePanelSignature=JSON.stringify([current.state.sceneLibrary,current.state.sceneId,sceneUI]);
   if(page==='sheets'&&sheetBuilderOpen&&current.master)sheetBuilder.mount(main,state);
   else if(page==='sheets'&&currentSheet())sheetMosaic.mount(main);
+  if(main.querySelector('[data-bag-shell]'))inventoryBag.mount(main);else inventoryBag.dispose();
   if (tableVisible()&&!current.needsCharacter) tabletop.mount(main,currentView());
   if (page==='audio'&&!current.needsCharacter){musicLibrary.mount(main,currentView());soundboardLibrary.mount(main);}
   audioPlayer.setView(page==='audio'&&!current.needsCharacter);
@@ -1272,7 +1315,7 @@ function modal(title,content,form,discovery=false) {
   if((discovery||['Item coletado','Itens recebidos'].includes(title))&&Object.hasOwn(sheetEngravings,style))dialog.dataset.discovery=style;
   delete dialog.dataset.lootReward;
   dialog.style.removeProperty('--item-accent');
-  delete dialog.dataset.inventoryId;delete dialog.dataset.inventoryVersion;delete dialog.dataset.itemView;delete dialog.dataset.sharedRead;
+  delete dialog.dataset.inventoryId;delete dialog.dataset.inventoryVersion;delete dialog.dataset.itemView;delete dialog.dataset.itemForge;delete dialog.dataset.studioModal;delete dialog.dataset.sharedRead;
   $('#dialog-notice').textContent = '';
   $('#dialog-content').innerHTML = '<div class="dialog-head"><h2 id="dialog-title">'+title+'</h2><button type="button" class="btn small ghost" data-act="close" aria-label="Fechar">✕</button></div>'+
     (form?'<form class="stack" data-form="'+form+'"'+(isResourceEditor(form)?' novalidate':'')+'>'+content+'</form>':content);
@@ -1916,27 +1959,21 @@ const handlers = {
   cinematicDesk(selected,cue){
     if(cue instanceof Element)cue=null;
     if(!current.master)return;
-    const assets=current.state.cinematicLibrary||[];
-    const style=cinematicStyle(cue||{});
-    const tracks=assets.filter(a=>a.type.startsWith('audio/'));
-    const visuals=assets.filter(a=>!a.type.startsWith('audio/'));
-    const clip=visuals.find(a=>a.id===(cue?.mediaId||selected));
-    const cues=current.state.cinematicCues||[];
-    const groups=Object.fromEntries([['','Toda a mesa'],...(current.state.parties||[]).map(g=>[g.id,g.name])]);
-    if(cue?.party&&!Object.hasOwn(groups,cue.party))groups[cue.party]='Grupo removido · escolha outro público';
-    modal('Cinemáticas · experimental',button('Verificar carregamento','mediaCheckDesk','small')+button('Preparar abertura de sessão','sessionOpening','small')+(cues.length?'<div class="actions">'+cues.map(c=>button(c.name,'cinematicLoad','small','',c.id)).join('')+'</div>':'')+
-      input('id','',cue?.id||'','hidden')+input('name','Nome de preparação (só o mestre vê)',cue?.name||'','text','maxlength="80"')+select('mediaId','Mídia da revelação',Object.fromEntries([['','Somente texto'],...visuals.map(a=>[a.id,a.name])]),clip?.id||'')+
-      button('Enviar mídia','cinematicUpload','small','plus')+
-      select('soundtrackId','Trilha sonora desde a entrada',Object.fromEntries([['','Sem trilha'],...tracks.map(a=>[a.id,a.name])]),cue?.soundtrackId||'')+
-      button('Enviar música','cinematicUpload','small','plus','audio')+
-      select('captionSpeed','Velocidade da legenda',captionSpeeds,style.captionSpeed)+
-      input('text','Texto da revelação (opcional)',cue?.text||'','text','maxlength="240"')+
-      '<div class="form-grid">'+select('transition','Transição de entrada',cinematicTransitions,style.transition)+input('intro','Duração da entrada (s)',cue?.intro??4,'number','min="0" max="30" required')+'</div>'+
-      '<div class="form-grid">'+select('reveal','Aparecimento da mídia',cinematicReveals,style.reveal)+input('revealSeconds','Duração do aparecimento (s)',style.revealSeconds,'number','min="0" max="5" step="0.1" required')+'</div>'+
-      '<div class="cine-palette">'+input('accent','Cor do efeito',style.accent,'color')+input('background','Fundo',style.background,'color')+input('lettering','Texto',style.lettering,'color')+'</div>'+
-      input('duration','Tempo de exibição (s, prolongado se a legenda precisar)',cue?.duration??20,'number','min="1" max="600" required')+
-      select('party','Quem vai assistir',groups,cue?.party||'')+
-      '<div class="actions">'+button('Prévia só para mim','cinematicPreview','small')+button('Guardar cinemática','cinematicSave','small')+(cue?.id?button('Excluir preparação','cinematicForget','small danger','',cue.id):'')+submit('Transmitir')+'</div>'+(visuals.length?button('Excluir mídia selecionada','cinematicDelete','small danger'):'')+(tracks.length?button('Excluir trilha selecionada','cinematicDelete','small danger','','audio'):''),'cinematicStart');
+    modal('Estúdio de Cinemáticas',renderCinematicStudio(current.state,gmUI(),{selected:typeof selected==='string'?selected:'',cue}),'cinematicStart');
+    dialog.dataset.studioModal='true';
+    updateCinematicStudioPreview($('[data-form=cinematicStart]',dialog));
+  },
+  async cinematicFire(id){
+    if(!current.master)return;
+    const cue=current.state.cinematicCues?.find(c=>c.id===id);
+    if(!cue)return;
+    const row=await action('cinematicStart',cue);
+    if(row){if(dialog.open)dialog.close();toast('Cinemática transmitida para a mesa.');}
+  },
+  cinematicPreviewCue(id){
+    if(!current.master)return;
+    const cue=current.state.cinematicCues?.find(c=>c.id===id);
+    if(cue)cinematicStage.preview(cue,current.state.cinematicLibrary?.find(a=>a.id===cue.mediaId));
   },
   mediaCheckDesk(){
     modal('Verificar carregamento',select('cue','Mídia a liberar para download',Object.fromEntries([['','Mapa da cena selecionada'],...(current.state.cinematicCues||[]).map(c=>[c.id,c.name])]),'')+'<p>O mapa será enviado aos jogadores da campanha. Uma cinemática usa o público da preparação. A mídia fica acessível por dez minutos.</p><div data-media-check></div>'+submit('Iniciar teste'),'mediaCheckStart');
@@ -1970,18 +2007,63 @@ const handlers = {
     const asset=current.state.cinematicLibrary?.find(a=>a.id===id);if(!asset)return toast('Selecione a mídia para excluir.');
     modal('Excluir mídia?',input('id','',id,'hidden')+'<p>'+esc(asset.name)+'</p>'+submit('Excluir mídia'),'cinematicDelete');
   },
-  narrationCompose(characterId){
+  narrationCompose(characterId,draft){
+    if(draft instanceof Element)draft=null;
     if(!current.master)return;
-    const composer=narrationComposer(currentView(),gmUI(),read('forja.narrationStyle.'+current.id),characterId);
-    modal('Mensagem privada do mestre',composer.content,composer.hasRecipients?'narration':undefined);
+    const composer=narrationComposer(currentView(),gmUI(),read('forja.narrationStyle.'+current.id),typeof characterId==='string'?characterId:'',draft);
+    modal('Estúdio de Mensagens Privadas',composer.content,'narration');
+    dialog.dataset.studioModal='true';
     updateNarrationComposer($('[data-form=narration]',dialog));
+  },
+  async narrationDraftSave(){
+    const form=$('[data-form=narration]',dialog);
+    if(!form||!form.reportValidity())return;
+    const message=narrationFormData(new FormData(form));
+    const row=await action('narrationDraftSave',message);
+    if(row){
+      localStorage.setItem('forja.narrationStyle.'+current.id,JSON.stringify(message.style));
+      toast(message.id?'Mensagem preparada atualizada.':'Mensagem guardada nas preparadas.');
+      handlers.narrationCompose('',null);
+    }
+  },
+  narrationDraftLoad(id){
+    const draft=(current.state.narrationDrafts||[]).find(d=>d.id===id);
+    if(draft)handlers.narrationCompose('',draft);
+  },
+  async narrationDraftSend(id,node){
+    if(!current.master)return;
+    const container=node?.closest?.('.prepared-card')||dialog;
+    const selectTarget=container?.querySelector?.('[data-draft-target="'+CSS.escape(id)+'"]');
+    const characterId=selectTarget?.value||'';
+    const row=await action('narrationDraftSend',{id,...(characterId?{characterId}:{})});
+    if(row){
+      toast('Mensagem privada enviada!');
+      if(dialog.open&&dialog.querySelector('[data-form=narration]'))handlers.narrationCompose('',null);
+    }
+  },
+  async narrationDraftDelete(id){
+    if(!current.master)return;
+    const row=await action('narrationDraftDelete',{id});
+    if(row){
+      toast('Mensagem preparada removida.');
+      if(dialog.open&&dialog.querySelector('[data-form=narration]'))handlers.narrationCompose('',null);
+    }
   },
   narrationPreview(){const form=$('[data-form=narration]',dialog);if(form){const data=narrationFormData(new FormData(form));narrationDisplay.preview({...data,title:data.title||'Você percebe algo…',body:data.body||'Um sussurro atravessa sua mente…'});}},
   lootPlace(id){if(current.master)modal('Colocar item na mesa',lootPlacement(currentView(),gmUI(),id),current.state.inventory?.some(item=>!item.characterId)?'lootPlace':undefined);},
   lootOpen(id){const token=current.state.tokens.find(t=>t.id===id&&t.kind==='item');if(token){modal('Coletar item',lootPreview(token,currentView(),gmUI()),'lootCollect');dialog.dataset.itemView='true';}},
-  inventoryForSheet(id){inventoryView={scope:id,query:''};page='inventory';render();},
+  inventoryForSheet(id){inventoryView={...inventoryView,scope:id,query:''};page='inventory';render();},
+  inventoryViewMode(id){inventoryView.mode=id==='list'?'list':'bag';render();},
+  inventoryKindFilter(id){inventoryView.kind=id||'all';render();},
+  async bagGridConfig(id,node){
+    if(!current.master)return;
+    const bagGrid={cols:Number(node.dataset.cols),rows:Number(node.dataset.rows),unlimited:node.dataset.unlimited==='true'};
+    await action('bagGridConfig',{...(id?{characterId:id}:{}),bagGrid});
+    toast(bagGrid.unlimited?'Mochila definida como expansível (sem limite).':'Mochila ajustada para '+bagGrid.cols+'×'+bagGrid.rows+' espaços.');
+  },
   itemOpen(id){const e=current.state.inventory?.find(e=>e.id===id);if(e){modal('Detalhes do item',itemDetails(e,currentView(),gmUI()));dialog.dataset.itemView='true';dialog.dataset.inventoryId=id;dialog.dataset.inventoryVersion=String(e.version);}},
-  itemEdit(id){if(!current.master)return;const e=current.state.inventory?.find(e=>e.id===id);modal(e?'Editar item':'Preparar item',itemEditor(e,currentView(),gmUI()),'itemSave');},
+  itemEdit(id){if(!current.master)return;const e=current.state.inventory?.find(e=>e.id===id);modal(e?'Editar item na Forja':'Forjar item',itemEditor(e,currentView(),gmUI()),'itemSave');dialog.dataset.itemForge='true';},
+  itemDuplicate(id){if(!current.master)return;const e=current.state.inventory?.find(e=>e.id===id);if(!e)return;const copy={...structuredClone(e),id:'',version:0,name:(e.name+' (cópia)').slice(0,120),portrait:''};modal('Duplicar item na Forja',itemEditor(copy,currentView(),gmUI()),'itemSave');dialog.dataset.itemForge='true';},
   itemGrant(id){const e=current.state.inventory?.find(e=>e.id===id);if(e&&current.master)modal('Entregar item',itemGrantForm(e,currentView(),gmUI()),'itemGrant');},
   itemManage(id){const e=current.state.inventory?.find(e=>e.id===id);if(e)modal(esc(e.name),itemManageForm(e,gmUI()),'itemManage');},
   itemDelete(id){
@@ -2050,6 +2132,7 @@ const handlers = {
   sheetSection(value){if(!sheetView||!['sheet','inventory','stress','gm'].includes(value))return;sheetView.section=value;render();},
   sheetLayoutBegin(){sheetView.layoutView='custom';sheetMosaic.begin();},
   sheetLayoutUndo(){sheetMosaic.undo();},
+  sheetLayoutRedo(){sheetMosaic.redo();},
   async sheetLayoutDiscard(){const access=credentials;try{const row=await request('/'+access.id,{},access).then(response=>response.json());if(credentials===access&&row.rev>=current.rev)setCurrent(row);}catch(error){toast(error.message);}sheetMosaic.discard();},
   async sheetLayoutSave(){const payload=sheetMosaic.payload();const row=await action('sheetAppearance',payload);if(row){sheetMosaic.finish();sheetView.layoutView='custom';render();toast('Aparência salva. A visão padronizada continua disponível.');}},
   gmPartyFields(id){const character=current.state.characters.find(c=>c.id===id);if(character)modal('Resumo de '+esc(character.name),gmPartyFieldsEditor(character,currentView(),gmUI()),'gmPartyFields');},
@@ -2846,15 +2929,28 @@ const forms = {
   async narration(data,form){const message=narrationFormData(new FormData(form));await action('narrationSend',message);localStorage.setItem('forja.narrationStyle.'+current.id,JSON.stringify(message.style));},
   ...sheetHistoryController.forms,
   async itemSave(data,form){
-    const file=form.elements?.portraitFile?.files?.[0],{portraitFile,portrait,...fields}=data;
-    const payload={...fields,version:Number(data.version),id:data.id||undefined,removePortrait:data.removePortrait==='on'};
+    const file=form.elements?.portraitFile?.files?.[0],{portraitFile,portrait,sizeW,sizeH,grantCharacterId,...fields}=data;
+    const sw=Number(sizeW),sh=Number(sizeH);
+    const size=Number.isInteger(sw)&&sw>=1&&sw<=4&&Number.isInteger(sh)&&sh>=1&&sh<=4?{w:sw,h:sh}:undefined;
+    const payload={...fields,...(size?{size}:{}),version:Number(data.version),id:data.id||undefined,removePortrait:data.removePortrait==='on'};
     delete payload.phoneFiles;
     if(data.kind==='phone')payload.photos=await preparePhonePhotos(form,current.state.inventory?.find(i=>i.id===data.id));
-    if(!file?.size)return action('itemSave',payload);
-    if(file.size>3*1024*1024||!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type))throw new Error('Selecione PNG, JPG, WebP ou GIF de até 3 MB.');
-    const body=new FormData();body.set('data',JSON.stringify(payload));body.set('file',file,file.name);
-    const access=credentials,response=await request('/'+access.id+'/item-portrait',{method:'POST',headers:{'X-Scene-Id':current.state.sceneId||''},body},access),row=await response.json();
-    if(credentials===access&&row.rev>=current.rev){setCurrent(row);if(!syncCurrentTable())render();}return row;
+    const prevIds=new Set((current.state.inventory||[]).map(i=>i.id));
+    let row;
+    if(!file?.size){
+      row=await action('itemSave',payload);
+    }else{
+      if(file.size>3*1024*1024||!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type))throw new Error('Selecione PNG, JPG, WebP ou GIF de até 3 MB.');
+      const body=new FormData();body.set('data',JSON.stringify(payload));body.set('file',file,file.name);
+      const access=credentials,response=await request('/'+access.id+'/item-portrait',{method:'POST',headers:{'X-Scene-Id':current.state.sceneId||''},body},access);
+      row=await response.json();
+      if(credentials===access&&row.rev>=current.rev){setCurrent(row);if(!syncCurrentTable())render();}
+    }
+    if(grantCharacterId&&!data.id&&row?.state){
+      const created=(row.state.inventory||[]).find(i=>!i.characterId&&!prevIds.has(i.id));
+      if(created)await action('itemGrant',{id:created.id,version:created.version,characterId:grantCharacterId,quantity:1});
+    }
+    return row;
   },
   lootPlace(data,form){return action('lootPlace',{...data,version:Number(form.elements.itemId.selectedOptions[0].dataset.version),quantity:Number(data.quantity),x:Number(data.x),y:Number(data.y),revealed:data.revealed==='on'});},
   async lootCollect(data){const owner=credentials,row=await action('lootCollect',{...data,version:Number(data.version)});if(row?.pickup?.itemId&&credentials===owner){if(!row.master)lootRewards.enqueue(row.pickup.itemId,owner);else toast('Item entregue ao inventário da ficha escolhida.');}},
@@ -3053,14 +3149,68 @@ async function updateMapImport() {
   } catch {info.textContent='Esta imagem não pôde ser aberta. Escolha outro arquivo.';}
 }
 
-dialog.addEventListener('input',()=>{updateItemAccent(dialog);if(updateTokenAppearance(dialog,current.state.characters))applyPortraits(dialog);});
+dialog.addEventListener('click',event=>{
+  const narPreset=event.target.closest('[data-narration-preset]');
+  if(narPreset){
+    const narForm=dialog.querySelector('[data-form="narration"]');
+    if(narForm)updateNarrationComposer(narForm,{presetId:narPreset.dataset.narrationPreset});
+    return;
+  }
+  const cinePreset=event.target.closest('[data-cine-preset]');
+  if(cinePreset){
+    const cineForm=dialog.querySelector('[data-form="cinematicStart"]');
+    if(cineForm)updateCinematicStudioPreview(cineForm,{presetId:cinePreset.dataset.cinePreset});
+    return;
+  }
+  const form=dialog.querySelector('[data-form="itemSave"]');
+  if(!form)return;
+  const arch=event.target.closest('[data-forge-archetype]');
+  if(arch){
+    form.elements.kind.value=arch.dataset.kind;
+    if(form.elements.sizeW)form.elements.sizeW.value=arch.dataset.w;
+    if(form.elements.sizeH)form.elements.sizeH.value=arch.dataset.h;
+    if(form.elements.accent)form.elements.accent.value=arch.dataset.accent;
+    if(form.elements.rarity&&!form.elements.rarity.value)form.elements.rarity.value=arch.dataset.rarity||'';
+    if(form.elements.weight)form.elements.weight.value=arch.dataset.weight||'0';
+    if(arch.dataset.uses&&form.elements.usesPerUnit)form.elements.usesPerUnit.value=arch.dataset.uses;
+    updateReadingFields(form);
+    return;
+  }
+  const rarityBtn=event.target.closest('[data-forge-rarity]');
+  if(rarityBtn){
+    if(form.elements.rarity)form.elements.rarity.value=rarityBtn.dataset.forgeRarity;
+    if(form.elements.accent&&rarityBtn.dataset.color)form.elements.accent.value=rarityBtn.dataset.color;
+    updateItemAccent(dialog);
+    return;
+  }
+  const sizeBtn=event.target.closest('[data-forge-size]');
+  if(sizeBtn){
+    if(form.elements.sizeW)form.elements.sizeW.value=sizeBtn.dataset.w;
+    if(form.elements.sizeH)form.elements.sizeH.value=sizeBtn.dataset.h;
+    updateForgePreview(form);
+  }
+});
+dialog.addEventListener('input',event=>{
+  updateItemAccent(dialog);
+  if(updateTokenAppearance(dialog,current.state.characters))applyPortraits(dialog);
+  if(event.target?.closest?.('[data-form="cinematicStart"]'))updateCinematicStudioPreview(event.target.form);
+});
 dialog.addEventListener('change',event=>{
+  if(event.target?.closest?.('[data-form="cinematicStart"]'))updateCinematicStudioPreview(event.target.form);
+  if(event.target.matches('[data-forge-file]')){
+    const file=event.target.files?.[0],form=event.target.form;
+    if(file&&form&&typeof URL?.createObjectURL==='function'){
+      const url=URL.createObjectURL(file);
+      for(const box of form.querySelectorAll('[data-forge-tile-art],[data-forge-card-art]')){
+        box.dataset.customImage='1';
+        box.innerHTML='<img src="'+url+'" alt="">';
+      }
+    }
+    return;
+  }
   if(event.target.matches('[data-form="investigationResolve"] [name="reward"]'))event.target.form.elements.total.required=event.target.checked;
   if(!event.target.matches('[data-form="itemSave"] [name="kind"]'))return;
-  const field=event.target.form.querySelector('[data-item-uses-field]');
   updateReadingFields(event.target.form);
-  field.hidden=event.target.value!=='consumable';
-  field.querySelector('input').disabled=field.hidden;
 });
 
 dialog.addEventListener('change',event=>{

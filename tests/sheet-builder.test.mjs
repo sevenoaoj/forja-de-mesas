@@ -91,6 +91,7 @@ test('renderização do Estúdio de Fichas exibe paleta, palco ao vivo e inspeto
   const mod=await import('data:text/javascript;base64,'+Buffer.from(
     src
       .replace("'../model.mjs'",JSON.stringify(new URL('../model.mjs',import.meta.url).href))
+      .replace("'../sheet-layout.mjs'",JSON.stringify(new URL('../sheet-layout.mjs',import.meta.url).href))
       .replace("'./sheet-templates.mjs'",JSON.stringify(new URL('../public/sheet-templates.mjs',import.meta.url).href))
   ).toString('base64'));
   const saved=[];
@@ -100,6 +101,7 @@ test('renderização do Estúdio de Fichas exibe paleta, palco ao vivo e inspeto
   assert.ok(html.includes('Estúdio de Fichas'));
   assert.ok(html.includes('Coragem'));
   assert.ok(html.includes('Dado-base dos testes'));
+  assert.ok(html.includes('Layout inicial do Mosaico'));
   assert.ok(html.includes('Prévia Jogador'));
 
   // Simular múltiplos cliques consecutivos sem perder listeners (innerHTML em vez de outerHTML)

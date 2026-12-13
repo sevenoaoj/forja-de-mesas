@@ -1,4 +1,5 @@
 import {displaySheetFormula,minimalStarterFields} from '../model.mjs';
+import {bentoPresets} from '../sheet-layout.mjs';
 import {downloadSheetTemplate} from './sheet-templates.mjs';
 
 const fieldTypeLabels={number:'Atributo numérico',counter:'Barra de recurso',check:'Caixa de marcação',text:'Texto curto',long:'Texto longo'};
@@ -15,6 +16,7 @@ export function draftFromCampaign(state){
     name:'Padrão da campanha',
     description:'Modelo aplicado automaticamente às fichas desta campanha.',
     testBase:starter.testBase||'1d20',
+    mosaicPreset:starter.mosaicPreset||'tactical',
     bodyStressEnabled:Boolean(starter.bodyStressEnabled),
     shared:true,
     fields,
@@ -31,6 +33,7 @@ export function draftFromTemplate(item){
     name:item.name||'Novo modelo',
     description:item.description||'',
     testBase:item.testBase||'1d20',
+    mosaicPreset:item.mosaicPreset||'tactical',
     bodyStressEnabled:Boolean(item.bodyStressEnabled),
     shared:Boolean(item.shared),
     fields:structuredClone(item.fields||minimalStarterFields),
@@ -47,6 +50,7 @@ export function blankTemplateDraft(){
     name:'Novo modelo de ficha',
     description:'',
     testBase:'1d20',
+    mosaicPreset:'tactical',
     bodyStressEnabled:false,
     shared:true,
     fields:structuredClone(minimalStarterFields).map((f,i)=>({...f,id:uid('f'+i)})),
@@ -213,6 +217,7 @@ export function createSheetBuilder({action,esc,report,onClose,onImport}){
         (mode!=='campaign'?'<label>Nome do modelo<input type="text" data-sb-model="name" value="'+esc(draft.name)+'" maxlength="80" placeholder="Ex.: Investigador, Monstro, Nave"></label><label>Descrição<textarea data-sb-model="description" rows="2" maxlength="500" placeholder="Para que serve este modelo?">'+esc(draft.description)+'</textarea></label>':'<p class="muted">Este é o <strong>modelo padrão da campanha</strong>. Campos novos chegam automaticamente às fichas existentes sem apagar dados preenchidos.</p>')+
         '<label>Dado-base dos testes<input type="text" data-sb-model="testBase" value="'+esc(draft.testBase||'1d20')+'" list="sb-dice-presets" placeholder="Ex.: 1d20, 2d6, 1d100"><datalist id="sb-dice-presets">'+testBasePresets.map(d=>'<option value="'+d+'">').join('')+'</datalist></label>'+
         '<div class="sb-preset-pills">'+testBasePresets.slice(0,5).map(d=>'<button type="button" class="btn small '+(draft.testBase===d?'primary':'ghost')+'" data-sb-set-base="'+d+'">'+d+'</button>').join('')+'</div>'+
+        '<label>Layout inicial do Mosaico<select data-sb-model="mosaicPreset">'+Object.values(bentoPresets).map(p=>'<option value="'+esc(p.id)+'" '+((draft.mosaicPreset||'tactical')===p.id?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select><small class="muted">Ponto de partida das fichas novas; cada jogador continua livre para personalizar.</small></label>'+
         '<label class="check"><input type="checkbox" data-sb-model-check="bodyStressEnabled" '+(draft.bodyStressEnabled?'checked':'')+'> Ativar estresse corporal por padrão</label>'+
         (mode!=='campaign'?'<label class="check"><input type="checkbox" data-sb-model-check="shared" '+(draft.shared?'checked':'')+'> Disponível para jogadores criarem fichas</label>':'')+
         (mode==='template'?'<div class="sb-inspector-actions"><button type="button" class="btn small" data-sb-promote>Definir como padrão da campanha</button><button type="button" class="btn small ghost danger" data-sb-delete-template>Excluir modelo</button></div>':'')+
@@ -291,7 +296,7 @@ export function createSheetBuilder({action,esc,report,onClose,onImport}){
     const numIds=new Set(normalizedFields.filter(f=>f.type==='number').map(f=>f.id));
     const cleanSkills=draft.skills.map(s=>s.attribute&&!numIds.has(s.attribute)?{...s,attribute:''}:s);
     const cleanMasteries=(draft.masteries||[]).filter(m=>numIds.has(m.attributeId));
-    const starter={skills:cleanSkills,abilities:draft.abilities,rollButtons:draft.rollButtons,masteries:cleanMasteries,testBase:draft.testBase||'1d20',resourceColors:draft.resourceColors,bodyStressEnabled:Boolean(draft.bodyStressEnabled)};
+    const starter={skills:cleanSkills,abilities:draft.abilities,rollButtons:draft.rollButtons,masteries:cleanMasteries,testBase:draft.testBase||'1d20',mosaicPreset:draft.mosaicPreset||'tactical',resourceColors:draft.resourceColors,bodyStressEnabled:Boolean(draft.bodyStressEnabled)};
     if(mode==='campaign'||promoteToCampaign){
       const row=await action('schema',{fields:normalizedFields,expectedVersion:lastState.sheetModelVersion||0,starter});
       if(row?.state)lastState=row.state;
@@ -300,7 +305,7 @@ export function createSheetBuilder({action,esc,report,onClose,onImport}){
       else report('Modelo padrão da campanha salvo.');
       return;
     }
-    const payload={name:draft.name.trim()||'Modelo sem nome',description:draft.description||'',fields:normalizedFields,skills:cleanSkills,abilities:draft.abilities,rollButtons:draft.rollButtons,masteries:cleanMasteries,testBase:draft.testBase||'1d20',resourceColors:draft.resourceColors,bodyStressEnabled:Boolean(draft.bodyStressEnabled)};
+    const payload={name:draft.name.trim()||'Modelo sem nome',description:draft.description||'',fields:normalizedFields,skills:cleanSkills,abilities:draft.abilities,rollButtons:draft.rollButtons,masteries:cleanMasteries,testBase:draft.testBase||'1d20',mosaicPreset:draft.mosaicPreset||'tactical',resourceColors:draft.resourceColors,bodyStressEnabled:Boolean(draft.bodyStressEnabled)};
     if(mode==='new-template'){
       const row=await action('sheetTemplateSave',{template:payload,shared:Boolean(draft.shared)});
       if(row?.state){

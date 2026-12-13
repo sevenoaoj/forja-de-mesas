@@ -1,4 +1,8 @@
-import {narrationComposer} from '../public/narration.mjs';
+import {narrationComposer,renderPreparedNarrations} from '../public/narration.mjs';
+import {mutateNarration} from '../narration-model.mjs';
+import {publicState} from '../access.mjs';
+import {newCampaign} from '../model.mjs';
+import {renderCinematicStudio} from '../public/cinematic-studio.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createNarrationDisplay} from '../public/rolls.mjs';
@@ -96,9 +100,42 @@ test('resposta da confirmação não abre a mensagem seguinte duas vezes',async(
 });
 
 
-test('compositor preenche o destinatário escolhido pelo token',()=>{
- const selections=[],ui={input:()=>'',select:(name,label,options,value)=>{selections.push({name,options,value});return '';},area:()=>'',submit:()=>'',button:()=>''};
- const row={state:{characters:[{id:'first',name:'Primeiro',claimed:true},{id:'chosen',name:'Escolhido',claimed:true},{id:'free',name:'Livre'},{id:'hidden',name:'Oculto',claimed:true,hidden:true}]}};
+test('compositor preenche o destinatário escolhido pelo token e suporta fila de mensagens preparadas',()=>{
+ const selections=[],ui={input:()=>'',select:(name,label,options,value)=>{selections.push({name,options,value});return '';},area:()=>'',submit:()=>'',button:l=>'<button>'+l+'</button>'};
+ const row={state:{characters:[{id:'first',name:'Primeiro',claimed:true},{id:'chosen',name:'Escolhido',claimed:true},{id:'free',name:'Livre'},{id:'hidden',name:'Oculto',claimed:true,hidden:true}],narrationDrafts:[]}};
  const composer=narrationComposer(row,ui,null,'chosen');assert.equal(composer.hasRecipients,true);
- const field=selections.find(field=>field.name==='characterId');assert.equal(field.value,'chosen');assert.deepEqual(Object.keys(field.options),['first','chosen']);
+ const field=selections.find(field=>field.name==='characterId');assert.equal(field.value,'chosen');
+ assert.ok(Object.hasOwn(field.options,''));
+ assert.ok(Object.hasOwn(field.options,'first'));
+ assert.ok(Object.hasOwn(field.options,'chosen'));
+ assert.ok(!Object.hasOwn(field.options,'hidden'));
+});
+
+test('mensagens privadas preparadas são isoladas do jogador e disparam em 1 clique com selo Enviada',()=>{
+ const state={...newCampaign('Estúdio',true),characters:[{id:'lyra',name:'Lyra',ownerId:'p1',claimed:true},{id:'dorian',name:'Dorian',ownerId:'p2',claimed:true}]};
+ const gm={master:true},p1={memberId:'p1'},guest={guest:true};
+ assert.throws(()=>mutateNarration(state,'narrationDraftSave',{title:'Segredo',body:'Só o mestre',characterId:'lyra'},p1),{status:403});
+ mutateNarration(state,'narrationDraftSave',{title:'Sussurro na torre',body:'Você ouve passos atrás da tapeçaria.',characterId:''},gm);
+ assert.equal(state.narrationDrafts.length,1);
+ const draft=state.narrationDrafts[0];
+ assert.equal(publicState(state,gm).narrationDrafts.length,1);
+ assert.equal(publicState(state,p1).narrationDrafts,undefined);
+ assert.equal(publicState(state,guest).narrationDrafts,undefined);
+ mutateNarration(state,'narrationDraftSend',{id:draft.id,characterId:'lyra'},gm);
+ assert.equal(state.narrations.length,1);
+ assert.equal(state.narrations[0].characterId,'lyra');
+ assert.ok(state.narrationDrafts[0].lastSentAt>0);
+ assert.equal(state.narrationDrafts[0].sentCount,1);
+ const ui={esc:s=>String(s??''),input:(n,l,v)=>'<input name="'+n+'" value="'+(v??'')+'">',select:(n)=>'<select name="'+n+'"></select>',area:(n,l,v)=>'<textarea name="'+n+'">'+(v??'')+'</textarea>',submit:l=>'<button type="submit">'+l+'</button>',button:(l,act)=>'<button data-act="'+act+'">'+l+'</button>'};
+ const deckHtml=renderPreparedNarrations({state},ui,{compact:true});
+ assert.ok(deckHtml.includes('Sussurro na torre'));
+ assert.ok(deckHtml.includes('Enviada'));
+ assert.ok(deckHtml.includes('narrationDraftSend'));
+ state.cinematicCues=[{id:'c1',name:'Abertura',text:'A névoa avança…',transition:'mist',duration:15,intro:3}];
+ const cineHtml=renderCinematicStudio(state,ui);
+ assert.ok(cineHtml.includes('data-cine-preview'));
+ assert.ok(cineHtml.includes('data-act="cinematicFire"'));
+ assert.ok(cineHtml.includes('data-cine-preset="fire"'));
+ mutateNarration(state,'narrationDraftDelete',{id:draft.id},gm);
+ assert.equal(state.narrationDrafts.length,0);
 });

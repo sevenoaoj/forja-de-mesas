@@ -183,18 +183,18 @@ test('convite abre escolha, seleção abre só ficha própria e ocultação revo
     assert.ok(document.querySelector('#dice-display').innerHTML.includes('Mesa'));
     assert.ok(!document.querySelector('#dice-display').innerHTML.includes('Rolagem privada'));
     const valuesBeforeAppearance=structuredClone(rows.get(master.id).state.characters.find(c=>c.id===hero.id).values);
-    dispatch('click',new Element({act:'sheetLayoutBegin'}));assert.ok(main.innerHTML.includes('Organizando sua ficha'));assert.ok(main.innerHTML.includes('data-sheet-drag="portrait"'));
-    const photoModule=new Element({mosaicVisible:'portrait'});photoModule.checked=false;photoModule.matches=selector=>selector==='[data-mosaic-visible]';
-    const photoChange=new Event('change');Object.defineProperty(photoChange,'target',{value:photoModule});main.dispatchEvent(photoChange);
-    assert.ok(!main.innerHTML.includes('data-sheet-leaf="portrait"'));
+    dispatch('click',new Element({act:'sheetLayoutBegin'}));assert.ok(main.innerHTML.includes('Personalizando mosaico'));assert.ok(main.innerHTML.includes('data-sheet-drag="hero"'));
+    const rollsModule=new Element({mosaicVisible:'rolls'});rollsModule.checked=false;rollsModule.matches=selector=>selector==='[data-mosaic-visible]';
+    const rollsChange=new Event('change');Object.defineProperty(rollsChange,'target',{value:rollsModule});main.dispatchEvent(rollsChange);
+    assert.ok(!main.innerHTML.includes('data-sheet-leaf="rolls"'));
     const accentOption=new Element({mosaicOption:'accent'});accentOption.value='#ffcc00';accentOption.matches=selector=>selector==='[data-mosaic-option]';
     const accentChange=new Event('change');Object.defineProperty(accentChange,'target',{value:accentOption});main.dispatchEvent(accentChange);
     dispatch('click',new Element({act:'sheetLayoutSave'}));
     await waitFor(()=>rows.get(master.id).state.characters.find(c=>c.id===hero.id).appearance?.version===1);
-    assert.ok(main.innerHTML.includes('sheet-mosaic'));assert.ok(!main.innerHTML.includes('Organizando sua ficha'));
+    assert.ok(main.innerHTML.includes('sheet-mosaic'));assert.ok(!main.innerHTML.includes('Personalizando mosaico'));
     assert.deepEqual(rows.get(master.id).state.characters.find(c=>c.id===hero.id).values,valuesBeforeAppearance);
     dispatch('click',new Element({act:'sheetReadingView',id:'standard'}));assert.ok(main.innerHTML.includes('sheet-stage'));assert.ok(main.innerHTML.includes('sheet-portrait'));assert.ok(!main.innerHTML.includes('data-sheet-leaf='));
-    dispatch('click',new Element({act:'sheetReadingView',id:'custom'}));assert.ok(main.innerHTML.includes('data-sheet-leaf="identity"'));assert.ok(!main.innerHTML.includes('data-sheet-leaf="portrait"'));
+    dispatch('click',new Element({act:'sheetReadingView',id:'custom'}));assert.ok(main.innerHTML.includes('data-sheet-leaf="hero"'));assert.ok(!main.innerHTML.includes('data-sheet-leaf="rolls"'));
 
     dispatch('click',new Element({act:'sheetLayoutBegin'}));
     const diceModule=new Element({mosaicVisible:'dice'});diceModule.checked=false;diceModule.matches=selector=>selector==='[data-mosaic-visible]';const diceChange=new Event('change');Object.defineProperty(diceChange,'target',{value:diceModule});main.dispatchEvent(diceChange);
@@ -238,7 +238,7 @@ test('convite abre escolha, seleção abre só ficha própria e ocultação revo
     dispatch('click',decrement);await waitFor(()=>document.activeElement===increment);
     assert.equal(rows.get(master.id).state.gmResources[hero.id][0].current,0);
     main.querySelectorAll=queryAll;
-    dispatch('click',new Element({act:'sheetReadingView',id:'custom'}));assert.ok(main.innerHTML.includes('data-sheet-leaf="identity"'));assert.ok(!main.innerHTML.includes('data-sheet-leaf="portrait"'));assert.equal(rows.get(master.id).state.characters.find(c=>c.id===hero.id).appearance.version,2);
+    dispatch('click',new Element({act:'sheetReadingView',id:'custom'}));assert.ok(main.innerHTML.includes('data-sheet-leaf="hero"'));assert.ok(!main.innerHTML.includes('data-sheet-leaf="rolls"'));assert.equal(rows.get(master.id).state.characters.find(c=>c.id===hero.id).appearance.version,2);
     dispatch('click',new Element({act:'sheetReadingView',id:'standard'}));
     dispatch('click',new Element({act:'create'}));
     const campaignForm=new Element({form:'create'});
