@@ -1,4 +1,4 @@
-import {sheetFields,parseDiceFormula,resolveSheetFormula,rollFormulaLimit} from './model.mjs';
+import {sheetFields,parseDiceFormula,resolveSheetFormula,rollFormulaLimit,validFieldTypes,trackStyles,normalizeIdentityConfig,normalizeModuleConfig} from './model.mjs';
 import {sheetAppearance,validateSheetAppearance,bentoPresets} from './sheet-layout.mjs';
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const text=(value,max)=>typeof value==='string'?value.trim().slice(0,max):'';
@@ -39,10 +39,27 @@ function canonical(value){
  if(!value||typeof value!=='object'||Array.isArray(value))fail(400,'Modelo inválido.');
  if(!Array.isArray(value.fields)||!value.fields.length||value.fields.length>100)fail(400,'O modelo precisa ter de 1 a 100 campos.');
  const seen=new Set(),fields=value.fields.map(field=>{
-  if(!field||!validId(field.id)||seen.has(field.id)||!['text','number','counter','long','check'].includes(field.type)||!text(field.label,80))fail(400,'Campo inválido ou duplicado no modelo.');seen.add(field.id);
-  let initial='';if(field.type==='number')initial=number(field.initial||0);if(field.type==='check')initial='false';
+  if(!field||!validId(field.id)||seen.has(field.id)||!validFieldTypes.has(field.type)||!text(field.label,80))fail(400,'Campo inválido ou duplicado no modelo.');seen.add(field.id);
+  let initial='';
+  if(field.type==='number')initial=number(field.initial||0);
+  if(field.type==='check')initial='false';
   if(field.type==='counter'){const match=/^(\d+)\/(\d+)$/.exec(String(field.initial||'0/0'));if(!match||Number(match[2])>1000000||Number(match[1])>Number(match[2]))fail(400,'Recurso inválido no modelo.');initial=match[2]+'/'+match[2];}
-  return {id:field.id,label:text(field.label,80),group:text(field.group,80)||'Geral',type:field.type,initial};
+  let options,trackStyle;
+  if(field.type==='select'){
+   const list=(Array.isArray(field.options)?field.options:[]).map(v=>text(v,60)).filter(Boolean);
+   const unique=[...new Set(list)].slice(0,30);
+   if(!unique.length)fail(400,'Informe ao menos uma opção na lista de seleção.');
+   options=unique;
+   initial=unique.includes(text(field.initial,60))?text(field.initial,60):'';
+  }
+  if(field.type==='track'){
+   const match=/^(\d+)\/(\d+)$/.exec(String(field.initial||'0/5'));
+   if(!match||Number(match[2])<1||Number(match[2])>20||Number(match[1])>Number(match[2]))fail(400,'Trilha de caixas inválida no modelo (use de 1 a 20 caixas).');
+   initial=match[1]+'/'+match[2];
+   trackStyle=Object.hasOwn(trackStyles,field.trackStyle)?field.trackStyle:'dots';
+  }
+  const inHeader=field.inHeader===true&&['text','number','select','check'].includes(field.type);
+  return {id:field.id,label:text(field.label,80),group:text(field.group,80)||'Geral',type:field.type,initial,...(inHeader?{inHeader:true}:{}),...(options?{options}:{}),...(trackStyle?{trackStyle}:{})};
  });
  const attributes=new Set(fields.filter(f=>f.type==='number').map(f=>f.id));
  const counters=new Set(fields.filter(f=>f.type==='counter').map(f=>f.id));
@@ -55,7 +72,9 @@ function canonical(value){
  const resourceColors=validResourceColors(value.resourceColors,counters);
  const bodyStressEnabled=value.bodyStressEnabled===true;
  const mosaicPreset=validMosaicPreset(value.mosaicPreset);
- const result={name:name(value.name),description:text(value.description,500),fields,skills,abilities,rollButtons,masteries,...(testBase?{testBase}:{}),...(resourceColors?{resourceColors}:{}),...(bodyStressEnabled?{bodyStressEnabled}:{}),...(mosaicPreset?{mosaicPreset}:{})};
+ const identity=value.identity?normalizeIdentityConfig(value.identity):undefined;
+ const modules=value.modules?normalizeModuleConfig(value.modules):undefined;
+ const result={name:name(value.name),description:text(value.description,500),fields,skills,abilities,rollButtons,masteries,...(testBase?{testBase}:{}),...(resourceColors?{resourceColors}:{}),...(bodyStressEnabled?{bodyStressEnabled}:{}),...(mosaicPreset?{mosaicPreset}:{}),...(identity?{identity}:{}),...(modules?{modules}:{})};
  if(value.appearance){result.appearance=validateSheetAppearance(value.appearance,{fields},{...draft,masteries,rollButtons});result.appearance.version=0;}
  if(new TextEncoder().encode(JSON.stringify(result)).length>65536)fail(413,'O modelo excede 64 KB. Reduza descrições ou quantidade de itens.');return result;
 }
@@ -73,7 +92,9 @@ export function normalizeSheetStarter(fields,starter={}){
  const resourceColors=validResourceColors(starter.resourceColors,counters);
  const bodyStressEnabled=starter.bodyStressEnabled===true;
  const mosaicPreset=validMosaicPreset(starter.mosaicPreset);
- return {skills,abilities,rollButtons,masteries,...(testBase?{testBase}:{}),...(resourceColors?{resourceColors}:{}),...(bodyStressEnabled?{bodyStressEnabled}:{}),...(mosaicPreset?{mosaicPreset}:{})};
+ const identity=starter.identity?normalizeIdentityConfig(starter.identity):undefined;
+ const modules=starter.modules?normalizeModuleConfig(starter.modules):undefined;
+ return {skills,abilities,rollButtons,masteries,...(testBase?{testBase}:{}),...(resourceColors?{resourceColors}:{}),...(bodyStressEnabled?{bodyStressEnabled}:{}),...(mosaicPreset?{mosaicPreset}:{}),...(identity?{identity}:{}),...(modules?{modules}:{})};
 }
 export function sheetTemplateCharacter(template){
  const value=canonical(template);
@@ -123,6 +144,8 @@ export function mutateSheetTemplates(state,action,data,access){
    if(!normalized.resourceColors)delete item.resourceColors;
    if(!normalized.bodyStressEnabled)delete item.bodyStressEnabled;
    if(!normalized.mosaicPreset)delete item.mosaicPreset;
+   if(!normalized.identity)delete item.identity;
+   if(!normalized.modules)delete item.modules;
   }
   else{if(typeof data.shared!=='boolean')fail(400,'Compartilhamento inválido.');item.name=name(data.name);item.description=text(data.description,500);item.shared=data.shared;item.version++;}
  }

@@ -42,7 +42,7 @@ export const NPC_ARCHETYPES = Object.freeze({
   ally:     {label:'🕵️ Informante / Aliado', concept:'Informante local', color:'jade', icon:'eye', hp:12, defense:'12', roll1Name:'Furtividade', roll1Formula:'1d20+5', roll2Name:'Percepção', roll2Formula:'1d20+4', voice:'Sussurra olhando por cima do ombro.'},
   villain:  {label:'👑 Vilão / Chefe', concept:'Líder antagonista', color:'red', icon:'crown', hp:65, defense:'16', roll1Name:'Golpe cruel', roll1Formula:'1d20+7', roll2Name:'Dano', roll2Formula:'2d8+4', voice:'Calmo, pausado e calculista.'},
   monster:  {label:'🐉 Criatura / Monstro', concept:'Fera perigosa', color:'emerald', icon:'skull', hp:32, defense:'13', roll1Name:'Garras', roll1Formula:'1d20+5', roll2Name:'Dano', roll2Formula:'2d6+3', voice:'Rosnado grave e movimentos imprevisíveis.'},
-  blank:    {label:'✦ Em branco', concept:'', color:'violet', icon:'auto', hp:12, defense:'', roll1Name:'', roll1Formula:'', roll2Name:'', roll2Formula:'', voice:''}
+  blank:    {label:'✦ Em branco', concept:'', color:'violet', icon:'auto', hp:'', defense:'', roll1Name:'', roll1Formula:'', roll2Name:'', roll2Formula:'', voice:''}
 });
 
 const CROWD_CARDS = [

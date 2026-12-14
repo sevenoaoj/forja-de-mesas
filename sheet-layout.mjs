@@ -1,4 +1,4 @@
-import {sheetFields,characterColorHex} from './model.mjs';
+import {sheetFields,characterColorHex,characterModuleConfig} from './model.mjs';
 const fail=message=>{throw Object.assign(new Error(message),{status:400});};
 const clamp=n=>Math.max(.2,Math.min(.8,n));
 
@@ -21,7 +21,7 @@ export function sheetResourceStyle(character,field){
 }
 export function sheetFieldTone(field){
  const group=String(field.group||'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
- return field.type==='counter'||/recursos|vitalidade/.test(group)?'resources':/identifica|informa/.test(group)?'identity':field.type==='number'?'attributes':field.type==='long'?'story':'identity';
+ return field.type==='counter'||field.type==='track'||/recursos|vitalidade/.test(group)?'resources':/identifica|informa/.test(group)?'identity':field.type==='number'?'attributes':field.type==='long'?'story':'identity';
 }
 export function sheetModuleTone(id,state,character){
  if(id.startsWith('field:')){const field=sheetFields(state,character).find(field=>field.id===id.slice(6));return field?sheetFieldTone(field):'identity';}
@@ -31,7 +31,7 @@ export function sheetModuleTone(id,state,character){
   const name=id.slice(8),fields=sheetFields(state,character).filter(f=>(f.group||'Geral').trim()===name);
   return fields.length?sheetFieldTone(fields[0]):'story';
  }
- return ({hero:'identity',identity:'identity',portrait:'identity',skills:'skills',abilities:'abilities',inventory:'abilities',dice:'dice',rolls:'dice',notes:'story',history:'story'})[id]||'identity';
+ return ({hero:'identity',identity:'identity',portrait:'identity',companions:'identity',skills:'skills',abilities:'abilities',inventory:'abilities',dice:'dice',rolls:'dice',notes:'story',history:'story'})[id]||'identity';
 }
 export function sheetThemeVariables(options){
  return {'--sheet-accent':options.accent,'--sheet-bright':options.accent,'--sheet-deep':'color-mix(in srgb,'+options.accent+' 26%,#21152e)','--sheet-glow':options.accent+'33','--tone-identity':options.accent,...Object.fromEntries(Object.entries({...sheetToneDefaults,...options.tones}).map(([key,value])=>['--tone-'+key,value]))};
@@ -49,8 +49,9 @@ export function sheetSectionGroups(state,character){
 
 export function sheetModules(state,character){
  const fields=sheetFields(state,character);
+ const mod=characterModuleConfig(state);
  const hasAttributes=fields.some(f=>f.type==='number');
- const hasResources=fields.some(f=>f.type==='counter');
+ const hasResources=fields.some(f=>f.type==='counter'||f.type==='track');
  const sections=sheetSectionGroups(state,character).map(({name,fields:groupFields})=>({
   id:'section:'+name,
   title:name,
@@ -64,13 +65,14 @@ export function sheetModules(state,character){
   ...(hasAttributes?[{id:'group:attributes',title:'Atributos',category:'composite',defaultSpan:6,weight:3}]:[]),
   ...(hasResources?[{id:'group:resources',title:'Recursos vitais',category:'composite',defaultSpan:4,weight:3}]:[]),
   ...sections,
-  {id:'skills',title:'Perícias',category:'action',defaultSpan:6,weight:5},
-  {id:'abilities',title:'Habilidades',category:'action',defaultSpan:6,weight:4},
-  {id:'rolls',title:'Rolagens rápidas',category:'action',defaultSpan:4,weight:3},
-  {id:'dice',title:'Dados livres',category:'action',defaultSpan:4,weight:4},
+  ...(mod.skills.enabled||(character.skills||[]).length?[{id:'skills',title:mod.skills.label,category:'action',defaultSpan:6,weight:5}]:[]),
+  ...(mod.abilities.enabled||(character.abilities||[]).length?[{id:'abilities',title:mod.abilities.label,category:'action',defaultSpan:6,weight:4}]:[]),
+  ...(mod.rolls.enabled||(character.rollButtons||[]).length?[{id:'rolls',title:mod.rolls.label,category:'action',defaultSpan:4,weight:3}]:[]),
+  ...(mod.dice.enabled?[{id:'dice',title:mod.dice.label,category:'action',defaultSpan:4,weight:4}]:[]),
   ...((character.masteries||[]).length?[{id:'masteries',title:'Maestria',category:'action',defaultSpan:4,weight:2}]:[]),
   {id:'history',title:'Últimas rolagens',category:'action',defaultSpan:4,weight:3},
   {id:'inventory',title:'Inventário rápido',category:'extra',defaultSpan:6,weight:3},
+  ...(mod.companions.enabled||(character.companions||[]).length?[{id:'companions',title:mod.companions.label,category:'extra',defaultSpan:6,weight:3}]:[]),
   ...(character.bodyStress?.enabled?[{id:'stress',title:'Estresse corporal',category:'extra',defaultSpan:6,weight:4}]:[]),
   {id:'notes',title:'Notas rápidas',category:'extra',defaultSpan:6,weight:3},
   {id:'identity',title:'Identidade',category:'individual',defaultSpan:4,weight:2},
@@ -81,7 +83,7 @@ export function sheetModules(state,character){
    group:field.group,
    fieldType:field.type,
    category:'individual',
-   defaultSpan:field.type==='long'?6:field.type==='counter'?4:3,
+   defaultSpan:field.type==='long'?6:field.type==='counter'||field.type==='track'?4:3,
    weight:field.type==='long'?3:1.5
   }))
  ];

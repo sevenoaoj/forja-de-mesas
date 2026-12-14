@@ -24,9 +24,13 @@ export function createInlineSheetEditor(root,{save,report,settled,allowed=()=>tr
   if(!target||!allowed())return;
   if(active){if(active.target!==target)pending={...target.dataset};return;}
   const type=target.dataset.inlineType||'text';
-  const control=document.createElement(type==='long'?'textarea':type==='color'?'select':'input');
+  const control=document.createElement(type==='long'?'textarea':(type==='color'||type==='select')?'select':'input');
   const before=target.dataset.inlineValue||'';
-  if(type==='color')for(const [value,label] of Object.entries(JSON.parse(target.dataset.inlineOptions))){const option=document.createElement('option');option.value=value;option.textContent=label;control.append(option);}
+  if(type==='color'||type==='select'){
+    const opts=JSON.parse(target.dataset.inlineOptions||'{}');
+    if(type==='select'){const blank=document.createElement('option');blank.value='';blank.textContent='—';control.append(blank);}
+    for(const [value,label] of Object.entries(opts)){const option=document.createElement('option');option.value=value;option.textContent=label;control.append(option);}
+  }
   else if(type!=='long')control.type=type==='check'?'checkbox':type==='number'?'number':'text';
   if(type==='number')control.step='any';
   if(type==='counter')control.placeholder='Atual/máximo, como 8/10';
@@ -46,6 +50,6 @@ export function createInlineSheetEditor(root,{save,report,settled,allowed=()=>tr
   }else if(['Enter',' '].includes(event.key)&&event.target.matches('[data-sheet-inline]')){event.preventDefault();start(event.target);}
  });
  root.addEventListener('focusout',event=>{if(active&&event.target===active.control)finish();});
- root.addEventListener('change',event=>{if(active&&event.target===active.control&&['check','color'].includes(active.type))finish();});
+ root.addEventListener('change',event=>{if(active&&event.target===active.control&&['check','color','select'].includes(active.type))finish();});
  return {get editing(){return Boolean(active);},get characterId(){return active?.id;},cancel(){pending=null;if(active){const edit=active;active=null;restore(edit);}}};
 }

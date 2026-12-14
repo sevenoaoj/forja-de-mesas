@@ -23,7 +23,7 @@ function validateState(state){
  for(const key of ['characters','fields','tokens']){
   const ids=new Set();for(const item of state[key]){if(!object(item)||typeof item.id!=='string'||!item.id||ids.has(item.id))fail(400,'Itens inválidos ou duplicados no backup.');ids.add(item.id);}
  }
- for(const c of state.characters){if(typeof c.name!=='string'||!object(c.values))fail(400,'Ficha inválida no backup.');for(const key of ['layout','skills','abilities','rollButtons','masteries'])if(c[key]!==undefined&&!Array.isArray(c[key]))fail(400,'Estrutura de ficha inválida.');}
+ for(const c of state.characters){if(typeof c.name!=='string'||!object(c.values))fail(400,'Ficha inválida no backup.');for(const key of ['layout','skills','abilities','rollButtons','masteries','portraits','companions'])if(c[key]!==undefined&&!Array.isArray(c[key]))fail(400,'Estrutura de ficha inválida.');}
  if(state.parties!==undefined&&!Array.isArray(state.parties))fail(400,'Lista de grupos inválida no backup.');
  const partyIds=new Set();
  for(const group of campaignParties(state)){
@@ -82,13 +82,13 @@ function validateState(state){
 
 }
 export function backupAssets(state){
- const items=[...(state.cinematicLibrary||[]),...itemPortraits(state),...sceneMaps(state),...sceneTokenPortraits(state),...state.books,...(state.audio?.clips||[]),...(state.audio?.musicAssets||[]),...state.characters.flatMap(c=>[c.portrait,c.injury?.image])].filter(Boolean),byId=new Map();
+ const items=[...(state.cinematicLibrary||[]),...itemPortraits(state),...sceneMaps(state),...sceneTokenPortraits(state),...state.books,...(state.audio?.clips||[]),...(state.audio?.musicAssets||[]),...state.characters.flatMap(c=>[c.portrait,c.injury?.image,...(c.portraits||[]),...(c.companions||[]).map(p=>p?.portrait)])].filter(Boolean),byId=new Map();
  let total=0;
  for(const item of items){if(!uuid(item.id)||!mime.has(item.type)||!Number.isSafeInteger(item.size)||item.size<=0||item.size>40*1024*1024)fail(400,'Referência de arquivo inválida no backup.');const old=byId.get(item.id);if(old&&(old.size!==item.size||old.type!==item.type))fail(400,'Referências de arquivo conflitantes.');if(!old){byId.set(item.id,{id:item.id,type:item.type,size:item.size});total+=item.size;}}
  if(total>90_000_000||byId.size>1200)fail(413,'O backup suporta até 90 MB de arquivos por campanha.');return [...byId.values()];
 }
 function portableState(source){
- const state=structuredClone(source);state.members=[];delete state.spectatorInvite;delete state.cinematicRun;delete state.checkRequests;delete state.materialShares;delete state.investigationReceipts;
+ const state=structuredClone(source);state.members=[];delete state.spectatorInvite;delete state.cinematicRun;delete state.checkRequests;delete state.materialShares;delete state.investigationReceipts;delete state.phoneAlerts;
  if(state.messages!==undefined)state.messages=[];
  if(state.table?.lootEvents)state.table.lootEvents=[];for(const scene of state.sceneLibrary?.scenes||[])if(scene.table?.lootEvents)scene.table.lootEvents=[];
  for(const c of state.characters)delete c.ownerId;

@@ -60,7 +60,7 @@ export function authorizeAction(state,access,action,data) {
   }
   const own=ownedCharacter(state,access);
   if (!own) fail(403,'Escolha ou crie seu personagem para entrar na mesa.');
-  if (['character','sheetValue','sheetAppearance','bodyStressStep','sheetCounter','sheetFields','sheetPortraitDelete','injurySettings','sheetHistoryRestore','sheetEntry','sheetMastery','dndAdd','dndRest','dndCast'].includes(action)) {
+  if (['character','sheetValue','sheetAppearance','bodyStressStep','sheetCounter','sheetTrack','sheetFields','sheetPortraitDelete','sheetPortraitSelect','companionSave','companionDelete','injurySettings','sheetHistoryRestore','sheetEntry','sheetMastery','dndAdd','dndRest','dndCast'].includes(action)) {
     requireOwnCharacter(state,access,data.id);
   }
   if (action==='tokenMove'||action==='tokenRotate') {

@@ -45,6 +45,7 @@ export const staticFiles = Object.freeze({
   '/narration-style.mjs': 'narration-style.mjs',
   '/narration.mjs': 'public/narration.mjs',
   '/npc-studio.mjs': 'public/npc-studio.mjs',
+  '/phone-ui.mjs': 'public/phone-ui.mjs',
   '/player-access.mjs': 'public/player-access.mjs',
   '/rolls.css': 'public/rolls.css',
   '/rolls.mjs': 'public/rolls.mjs',

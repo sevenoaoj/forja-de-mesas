@@ -1,7 +1,7 @@
 import {clockPanel,clockEditor,recapPanel,recapEditor} from './session-log-ui.mjs';
 import {lootPlacement,lootPreview,updateLootPlacementPreview,createLootRewards,flyRewardToInventory} from './loot.mjs';
 import {renderSheetResource,sheetColorsForm,sheetColorsPayload,createResourceAnimations} from './sheet-resources.mjs';
-import {phoneClick,preparePhonePhotos,updateReadingFields,updateForgePreview,renderInventory,sheetInventory,itemEditor,itemGrantForm,itemDetails,itemManageForm,itemPortrait,itemTheme,updateItemAccent} from './inventory.mjs';
+import {phoneClick,preparePhonePhotos,parsePhoneForgeData,updateReadingFields,updateForgePreview,renderInventory,sheetInventory,itemEditor,itemGrantForm,itemDetails,itemManageForm,itemPortrait,itemTheme,updateItemAccent} from './inventory.mjs';
 import {createInventoryBag} from './inventory-bag.mjs';
 import {createSheetHistoryController} from './sheet-history-controller.mjs';
 import {createAccessStorage,restoreCampaignIdentity,encodeAccessCode,decodeAccessCode} from './player-access.mjs';
@@ -21,7 +21,7 @@ import {renderCinematicStudio,updateCinematicStudioPreview} from './cinematic-st
 import {narrationComposer,narrationFormData,updateNarrationComposer} from './narration.mjs';
 import {dndCatalog,dndAbilities,dndClasses,dndBackgrounds,dndWeapons,dndModifier,dndDerived,dndBook,dndAttribution,dndCharacterSpellSlots} from './dnd.mjs';
 import {dndCreation,dndFormData,updateDndCreation,dndCatalogShell,renderDndResults} from './dnd-ui.mjs';
-import {tokenCharacterId,sheetRequestOptions,requestedTest,cinematicStyle,captionSpeeds,cinematicTransitions,cinematicReveals,stressRegionsFor,bodyStressWithHead,newCampaign, colors, characterColorNames, icons, rollFormulaLimit, sheetFields, sheetValue, skillValues, inviteOrigin,resolveSheetFormula,displaySheetFormula,sheetPresets,sheetPreset,sheetSkillTest,sheetSavedRollFormula} from './model.mjs';
+import {tokenCharacterId,sheetRequestOptions,requestedTest,cinematicStyle,captionSpeeds,cinematicTransitions,cinematicReveals,stressRegionsFor,bodyStressWithHead,newCampaign, colors, characterColorNames, icons, rollFormulaLimit, sheetFields, sheetValue, skillValues, inviteOrigin,resolveSheetFormula,displaySheetFormula,sheetPresets,sheetPreset,sheetSkillTest,sheetSavedRollFormula,trackStyles,parseTrackValue,characterIdentityConfig,characterModuleConfig,characterPortraits,activeCharacterPortrait} from './model.mjs';
 import {emptyAudio,soundPresets} from './media.mjs';
 import {campaignAudio} from './audio.mjs';
 import {createSoundboardLibrary,createSoundboardDock} from './soundboard.mjs';
@@ -112,7 +112,27 @@ let sheetView;
 const sheetBuilder=createSheetBuilder({
   action,esc,report:toast,
   onClose(){sheetBuilderOpen=false;render();},
-  onImport(){handlers.sheetTemplateImport();}
+  onImport(){handlers.sheetTemplateImport();},
+  confirmSync({characterCount,removedNames}){
+    return new Promise(resolve=>{
+      let settled=false;
+      const done=value=>{if(settled)return;settled=true;if(dialog.open)dialog.close();resolve(value);};
+      const removedHtml=removedNames.length
+        ? '<p><strong>Campos removidos do padrão:</strong> '+removedNames.map(n=>'<span class="tag">'+esc(n)+'</span>').join(' ')+'</p>'
+        : '';
+      modal('Aplicar padrão às fichas existentes?',
+        '<p>Esta campanha já possui <strong>'+characterCount+' '+(characterCount===1?'ficha':'fichas')+'</strong>. Como deseja aplicar este modelo?</p>'+
+        removedHtml+
+        '<p class="muted">Sincronizar remove das fichas existentes os campos excluídos do padrão e aplica as novas regras do modelo (campos pessoais adicionados individualmente continuam preservados).</p>'+
+        '<div class="actions"><button type="button" class="btn primary" data-sb-sync-choice="sync">Sincronizar fichas existentes</button><button type="button" class="btn" data-sb-sync-choice="preserve">Manter campos antigos nas fichas</button></div>');
+      const onClick=e=>{
+        const btn=e.target.closest('[data-sb-sync-choice]');
+        if(btn)done(btn.dataset.sbSyncChoice);
+      };
+      dialog.addEventListener('click',onClick);
+      dialog.addEventListener('close',()=>{dialog.removeEventListener('click',onClick);done(null);},{once:true});
+    });
+  }
 });
 const portraitCache=new Map();
 let portraitIdentity;
@@ -250,6 +270,36 @@ async function request(path, options={}, access=credentials) {
 const campaignPath = () => '/'+credentials.id;
 const post = (path,data,access) => request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)},access).then(response=>response.json());
 
+let seenPhoneAlerts=new Set(),phoneAlertCampaign='';
+function observePhoneAlerts(row){
+  if(!row?.id)return;
+  const alerts=Array.isArray(row.state?.phoneAlerts)?row.state.phoneAlerts:[];
+  if(phoneAlertCampaign!==row.id){
+    phoneAlertCampaign=row.id;
+    seenPhoneAlerts=new Set(alerts.map(a=>a.id));
+    return;
+  }
+  if(row.master||!row.characterId)return;
+  let stack=document.querySelector('#phone-toast-stack');
+  for(const alert of alerts){
+    if(!alert?.id||seenPhoneAlerts.has(alert.id)||alert.characterId!==row.characterId)continue;
+    seenPhoneAlerts.add(alert.id);
+    if(!stack){stack=document.createElement('div');stack.id='phone-toast-stack';stack.className='phone-toast-stack';document.body.append(stack);}
+    const card=document.createElement('aside');
+    card.className='phone-toast-banner';
+    card.innerHTML='<header><span>📱 '+esc(alert.itemName||'Celular')+'</span><span>'+esc(alert.time||'agora')+'</span></header>'+
+      '<strong>'+esc(alert.contact)+'</strong><p>'+esc(alert.text)+'</p>'+
+      '<div class="actions"><button type="button" class="btn small primary" data-phone-toast-open="'+esc(alert.itemId)+'">Abrir celular</button><button type="button" class="btn small ghost" data-phone-toast-close>×</button></div>';
+    card.addEventListener('click',e=>{
+      if(e.target.closest('[data-phone-toast-close]')){card.remove();return;}
+      const openBtn=e.target.closest('[data-phone-toast-open]');
+      if(openBtn){card.remove();handlers.itemOpen(openBtn.dataset.phoneToastOpen);}
+    });
+    stack.append(card);
+    setTimeout(()=>card.remove(),10000);
+  }
+}
+
 function setCurrent(row) {
   if(inlineSheet.editing&&(row.id!==current.id||!row.master&&!row.state.characters.some(c=>c.id===inlineSheet.characterId&&c.access==='full')))inlineSheet.cancel();
   const nextSceneIdentity=(row.id||'')+'/'+(credentials?.key||'');
@@ -261,7 +311,7 @@ function setCurrent(row) {
   else {sceneRevision=row.rev;checkStamp=row.checkVersion||'';}
   if(mic.session&&(mic.session.identity.access!==credentials||(mic.session.identity.tokenId?!row.master||!row.state.tokens.some(t=>t.id===mic.session.identity.tokenId):mic.session.identity.character!==row.characterId)||mic.session.identity.scene!==row.state.sceneId))mic.stop();
   if(current.id!==row.id||current.state.sceneId!==row.state.sceneId)showSpeech([...speechTimers.keys()],false);
-  current=row;cinematicStage.sync(row);updateInvestigationAlert(row);scheduleSharedExpiry(row);showInvestigationReceipt(row);
+  current=row;cinematicStage.sync(row);updateInvestigationAlert(row);scheduleSharedExpiry(row);showInvestigationReceipt(row);observePhoneAlerts(row);
   if(sceneUI.session!=='all'&&!row.state.sceneLibrary?.sessions.some(session=>session.id===sceneUI.session))sceneUI.session='all';
   if(row.master)gmSceneId=row.state.sceneId||gmSceneId;
   stateReceivedAt=performance.now();
@@ -410,7 +460,8 @@ function feature(key) {
 }
 
 function avatar(character,index) {
-  return '<span class="avatar '+esc(character.color)+'" aria-hidden="true"><span>'+icons[index%icons.length]+'</span>'+(character.portrait?'<img alt="" hidden data-portrait="'+esc(character.portrait.id)+'">':'')+'</span>';
+  const activePic=activeCharacterPortrait(current.state,character);
+  return '<span class="avatar '+esc(character.color)+'" aria-hidden="true"><span>'+icons[index%icons.length]+'</span>'+(activePic?'<img alt="" hidden data-portrait="'+esc(activePic.id)+'">':'')+'</span>';
 }
 
 let sheetsFilter='all',sheetsQuery='';
@@ -706,28 +757,76 @@ function sheetFieldValue(character,field) {
       'data-step="'+direction+'" '+(disabled?'disabled':''))+icon+'</button>';
     return renderSheetResource(character,field,value,{inline,step});
   }
+  if (field.type==='track') {
+    const parsed=parseTrackValue(value,parseTrackValue(field.initial,5).max);
+    const style=trackStyles[field.trackStyle]||trackStyles.dots;
+    const pips=Array.from({length:parsed.max},(_,i)=>{
+      const num=i+1,on=num<=parsed.value,nextVal=num===parsed.value?num-1:num;
+      return '<button type="button" class="track-pip'+(on?' is-on':'')+'" data-act="sheetTrack" data-id="'+esc(field.id)+'" data-track-value="'+nextVal+'" aria-pressed="'+on+'" title="'+label+': '+num+'/'+parsed.max+'">'+(on?style.on:style.off)+'</button>';
+    }).join('');
+    return '<div data-sheet-tone="resources" class="sheet-value sheet-track-field"><div class="sheet-track-head"><strong>'+label+'</strong><small>'+parsed.value+' / '+parsed.max+'</small></div><div class="sheet-track-pips" role="group" aria-label="'+label+'">'+pips+'</div></div>';
+  }
+  if (field.type==='select') {
+    const opts=Object.fromEntries((field.options||[]).map(v=>[v,v]));
+    const inlineSel=editable?inlineValue(character,field.id,'select',value,'<p>'+esc(value||'—')+'</p>',field.label,'','','',opts):'<p>'+esc(value||'—')+'</p>';
+    return '<div data-sheet-tone="'+sheetFieldTone(field)+'" class="sheet-value"><strong>'+label+'</strong>'+inlineSel+'</div>';
+  }
   const text = field.type==='check' ? (value==='true'?'✓ Marcado':'□ Desmarcado') : esc(value||'—');
   return '<div data-sheet-tone="'+sheetFieldTone(field)+'" class="sheet-value"><strong>'+label+'</strong>'+inline('<p>'+text+'</p>')+'</div>';
 }
 
-function inlineValue(character,field,type,value,content,label,property='',category='',entry=''){
- return '<div class="sheet-inline" data-sheet-inline tabindex="0" role="button" aria-label="Editar '+esc(label)+'" title="Clique para editar · Enter salva · Escape cancela" data-inline-category="'+esc(category)+'" data-inline-entry="'+esc(entry)+'" data-inline-character="'+esc(character.id)+'" data-inline-field="'+esc(field)+'" data-inline-property="'+esc(property)+'" data-inline-type="'+esc(type)+'" data-inline-value="'+esc(value)+'"'+(type==='color'?' data-inline-options="'+esc(JSON.stringify(colorNames))+'"':'')+'>'+content+'</div>';
+function inlineValue(character,field,type,value,content,label,property='',category='',entry='',options=null){
+ const optMap=type==='color'?colorNames:options;
+ return '<div class="sheet-inline" data-sheet-inline tabindex="0" role="button" aria-label="Editar '+esc(label)+'" title="Clique para editar · Enter salva · Escape cancela" data-inline-category="'+esc(category)+'" data-inline-entry="'+esc(entry)+'" data-inline-character="'+esc(character.id)+'" data-inline-field="'+esc(field)+'" data-inline-property="'+esc(property)+'" data-inline-type="'+esc(type)+'" data-inline-value="'+esc(value)+'"'+(optMap?' data-inline-options="'+esc(JSON.stringify(optMap))+'"':'')+'>'+content+'</div>';
 }
 function inlineIdentity(character){
- return inlineValue(character,'','name',character.name,'<h1>'+esc(character.name)+'</h1>','nome','name')+
- inlineValue(character,'','concept',character.concept||'','<p class="muted">'+esc(character.concept||'Conceito do personagem')+'</p>','conceito','concept')+
+ const idCfg=characterIdentityConfig(current.state);
+ const headerFields=sheetFields(current.state,character).filter(f=>f.inHeader);
+ const headerChips=headerFields.length?'<div class="sheet-header-meta">'+headerFields.map(field=>{
+   const val=sheetValue(character,field);
+   const display=field.type==='check'?(val==='true'?'✓':'□'):(val||'—');
+   const opts=field.type==='select'?Object.fromEntries((field.options||[]).map(v=>[v,v])):null;
+   return '<div class="sheet-meta-chip"><small>'+esc(field.label)+'</small>'+inlineValue(character,field.id,field.type,val,'<span>'+esc(display)+'</span>',field.label,'','','',opts)+'</div>';
+ }).join('')+'</div>':'';
+ return inlineValue(character,'','name',character.name,'<h1>'+esc(character.name)+'</h1>',idCfg.nameLabel,'name')+
+ (idCfg.showConcept?inlineValue(character,'','concept',character.concept||'','<p class="muted">'+esc(character.concept||idCfg.conceptLabel)+'</p>',idCfg.conceptLabel,'concept'):'')+
+ headerChips+
  '<button type="button" class="btn small sheet-accent-button" data-act="sheetColors"><span aria-hidden="true"></span>Destaque da ficha</button>';
 }
 
 function sheetPortraitMarkup(character){
+  const idCfg=characterIdentityConfig(current.state);
   const stress=bodyStressWithHead(character.bodyStress),labels=stressRegionsFor(stress?.mode);
   const marks=stress?.enabled?Object.entries(stress.regions).filter(([key,part])=>labels[key]&&part.limit>0&&part.value>=part.limit).map(([key])=>'<button class="stress-mark" data-act="bodyStressSelect" data-id="'+esc(key)+'">'+esc(labels[key])+' no limite</button>').join(''):'';
-  return '<div class="sheet-portrait"><span aria-hidden="true">'+esc(character.name[0]?.toUpperCase()||'✧')+'</span>'+
-    (character.portrait?'<img alt="" data-portrait="'+esc(character.portrait.id)+'" hidden>':'')+'</div>'+marks;
+  if (!idCfg.showPortrait) return marks;
+  const active=activeCharacterPortrait(current.state,character);
+  const all=characterPortraits(character);
+  const strip=all.length>1?'<div class="portrait-gallery-strip" role="group" aria-label="Retratos da ficha">'+all.map(item=>
+    '<button type="button" class="portrait-thumb'+(active?.id===item.id?' is-active':'')+'" data-act="sheetPortraitSelect" data-id="'+esc(item.id)+'" title="'+esc(item.label)+' (clique para destacar na ficha e no token)"><img alt="'+esc(item.label)+'" data-portrait="'+esc(item.id)+'" hidden></button>'
+  ).join('')+'</div>':'';
+  return '<div class="sheet-portrait-wrap"><div class="sheet-portrait"><span aria-hidden="true">'+esc(character.name[0]?.toUpperCase()||'✧')+'</span>'+
+    (active?'<img alt="" data-portrait="'+esc(active.id)+'" hidden>':'')+'</div>'+strip+'</div>'+marks;
+}
+
+function sheetCompanionsMarkup(character){
+  const mod=characterModuleConfig(current.state);
+  const list=Array.isArray(character.companions)?character.companions:[];
+  const cards=list.length?list.map(comp=>{
+    const stats=Array.isArray(comp.stats)&&comp.stats.length?'<div class="companion-stats">'+comp.stats.map(s=>'<span class="tag"><strong>'+esc(s.label)+':</strong> '+esc(s.value||'—')+'</span>').join('')+'</div>':'';
+    return '<article class="companion-card">'+
+      '<div class="companion-head"><div class="companion-avatar">'+(comp.portrait?'<img alt="'+esc(comp.name)+'" data-portrait="'+esc(comp.portrait.id)+'" hidden>':'<span>'+esc(comp.name[0]?.toUpperCase()||'🐾')+'</span>')+'</div>'+
+      '<div class="companion-info"><h4>'+esc(comp.name)+'</h4>'+(comp.role?'<small class="muted">'+esc(comp.role)+'</small>':'')+stats+'</div></div>'+
+      (comp.notes?'<p class="companion-notes">'+esc(comp.notes)+'</p>':'')+
+      '<div class="actions">'+button('Editar','companionEdit','small ghost','',comp.id)+button(comp.portrait?'Trocar foto':'Foto','companionPortrait','small ghost','',comp.id)+
+      (current.master?button('Na mesa','companionToTable','small ghost','',comp.id):'')+
+      button('Remover','companionDelete','small ghost danger','',comp.id)+'</div></article>';
+  }).join(''):'<p class="muted">Nenhum companheiro ou pet cadastrado ainda.</p>';
+  return '<section class="sheet-section sheet-companions"><div class="sheet-section-heading"><h3>'+esc(mod.companions.label)+'</h3>'+button('Adicionar','companionEdit','small','plus','')+'</div><div class="companion-grid">'+cards+'</div></section>';
 }
 
 function sheetGeneral(character,state) {
-  const fields=sheetFields(state,character);
+  const fields=sheetFields(state,character).filter(f=>!f.inHeader);
+  const mod=characterModuleConfig(state);
   const groupBy = Map.groupBy(fields,field=>field.group);
   const sections = [...groupBy].map(([group,groupFields])=>{
     const numbers=groupFields.filter(field=>field.type==='number');
@@ -735,14 +834,15 @@ function sheetGeneral(character,state) {
       (numbers.length?'<div class="stat-grid">'+numbers.map(field=>sheetFieldValue(character,field)).join('')+'</div>':'')+
       groupFields.filter(field=>field.type!=='number').map(field=>sheetFieldValue(character,field)).join('')+'</section>';
   }).join('');
+  const companionsHtml=(mod.companions.enabled||(character.companions||[]).length)?sheetCompanionsMarkup(character):'';
   const portrait=sheetPortraitMarkup(character);
   const editing = sheetView.editing ? '<div class="actions">'+
     button('Personalizar ficha','sheetFields','small')+button('Adicionar atributo','sheetFields','small','plus','number')+button('Adicionar recurso','sheetFields','small','plus','counter')+
-    (current.master&&character.claimed?button('Recuperar acesso do jogador','characterAccess','small')+button('Liberar personagem','characterRelease','small'):'')+button(character.portrait?'Trocar retrato':'Enviar retrato','sheetPortrait','small')+
-    (character.portrait?button('Remover retrato','sheetPortraitDelete','small danger'):'')+'</div>' : '';
+    (current.master&&character.claimed?button('Recuperar acesso do jogador','characterAccess','small')+button('Liberar personagem','characterRelease','small'):'')+button('Retratos','sheetPortrait','small')+
+    button('Companheiro / Pet','companionEdit','small','plus','')+'</div>' : '';
   return '<section class="sheet-panel" data-sheet-tone="identity"><div class="sheet-panel-header"><h2>Geral</h2></div>'+
     '<div class="sheet-identity">'+portrait+'<div>'+inlineIdentity(character)+'</div></div>'+
-    '<div class="sheet-body">'+(character.dnd?'<div class="actions">'+button('Regras e magias','dndReference','small','',character.id)+button('Descansar','dndRest','small','',character.id)+'</div>':'')+editing+sections+(sections?'':'<p class="muted">Adicione campos no modo de edição.</p>')+'</div></section>';
+    '<div class="sheet-body">'+(character.dnd?'<div class="actions">'+button('Regras e magias','dndReference','small','',character.id)+button('Descansar','dndRest','small','',character.id)+'</div>':'')+editing+sections+companionsHtml+(sections||companionsHtml?'':'<p class="muted">Adicione campos no modo de edição.</p>')+'</div></section>';
 }
 
 function normalizeSearch(value) {
@@ -784,10 +884,17 @@ function sheetAbilitiesMarkup(character){
 }
 
 function sheetCompetencies(character,state) {
+  const mod=characterModuleConfig(state);
+  const showSkills=mod.skills.enabled||(character.skills||[]).length>0;
+  const showAbilities=mod.abilities.enabled||(character.abilities||[]).length>0;
+  if (!showSkills&&!showAbilities) return '';
+  if (!showSkills&&sheetView.tab==='skills') sheetView.tab='abilities';
+  if (!showAbilities&&sheetView.tab==='abilities') sheetView.tab='skills';
   const isSkills=sheetView.tab==='skills';
-  const tabs = ['skills','abilities'].map((key,i)=>'<button class="sheet-tab" type="button" data-act="sheetTab" data-id="'+key+'" aria-pressed="'+(sheetView.tab===key)+'">'+['Perícias','Habilidades'][i]+'</button>').join('');
+  const tabDefs=[...(showSkills?[['skills',mod.skills.label]]:[]),...(showAbilities?[['abilities',mod.abilities.label]]:[])];
+  const tabs = tabDefs.map(([key,label])=>'<button class="sheet-tab" type="button" data-act="sheetTab" data-id="'+key+'" aria-pressed="'+(sheetView.tab===key)+'">'+esc(label)+'</button>').join('');
   const body = isSkills
-    ? input('sheet-search','Buscar perícia',sheetView.query,'search','data-skill-search autocomplete="off" placeholder="Nome da perícia"')+
+    ? input('sheet-search','Buscar',sheetView.query,'search','data-skill-search autocomplete="off" placeholder="Buscar..."')+
       '<label class="check skill-filter"><input type="checkbox" data-skill-favorites '+(sheetView.favorites?'checked':'')+'> Favoritas primeiro</label>'+
       '<div id="sheet-skills">'+sheetSkillList(character,state)+'</div>'
     : sheetAbilitiesMarkup(character);
@@ -841,9 +948,10 @@ function sheetModuleContent(id,character,state){
     return nums.length?'<div class="stat-grid">'+nums.map(field=>sheetFieldValue(character,field)).join('')+'</div>':'<p class="muted">Nenhum atributo numérico nesta ficha.</p>';
   }
   if(id==='group:resources'){
-    const counters=fields.filter(f=>f.type==='counter');
+    const counters=fields.filter(f=>f.type==='counter'||f.type==='track');
     return counters.length?'<div class="mosaic-resources-stack">'+counters.map(field=>sheetFieldValue(character,field)).join('')+'</div>':'<p class="muted">Nenhum recurso configurado nesta ficha.</p>';
   }
+  if(id==='companions')return sheetCompanionsMarkup(character);
   if(id.startsWith('section:')){
     const name=id.slice(8);
     const groupFields=fields.filter(f=>(String(f.group||'Geral').trim()||'Geral')===name);
@@ -1247,9 +1355,10 @@ function render() {
   $('#breadcrumb').textContent = !current.master&&page==='sheets'?'Minha ficha':pages[page][0];
   updateSceneStatusPill();
   $('#navigation').innerHTML=navigationGroups()+'<button type="button" class="nav-btn nav-more" data-act="navigationMenu" aria-haspopup="dialog">'+svg('menu')+'<span class="nav-mobile-text">Menu</span></button>';
+  const clockLabel=state.worldClock?.time?'🕒 '+esc(state.worldClock.time)+(state.worldClock.day?' · '+esc(state.worldClock.day):''):'🕒 Horário';
   $('#header-actions').innerHTML = current.master
-    ? button('Pedir teste','checkCompose','small ghost')+button('Narrar','narrationCompose','small ghost')+button('Cinemáticas','cinematicDesk','small ghost')+button('Convidar','invite','small primary','invite')
-    : (current.role==='spectator'?button('👁 '+(current.spectatorName&&current.spectatorName!=='Espectador'?current.spectatorName:'Definir apelido'),'spectatorRename','small ghost'):'')+(!current.needsCharacter&&current.characterId&&page==='table'?button('Ficha rápida','quickSheetSelf','small','sheets'):'');
+    ? button(clockLabel,'worldClockEdit','small ghost')+button('Pedir teste','checkCompose','small ghost')+button('Narrar','narrationCompose','small ghost')+button('Cinemáticas','cinematicDesk','small ghost')+button('Convidar','invite','small primary','invite')
+    : (state.worldClock?.time?'<span class="count-tag">'+clockLabel+'</span>':'')+(current.role==='spectator'?button('👁 '+(current.spectatorName&&current.spectatorName!=='Espectador'?current.spectatorName:'Definir apelido'),'spectatorRename','small ghost'):'')+(!current.needsCharacter&&current.characterId&&page==='table'?button('Ficha rápida','quickSheetSelf','small','sheets'):'');
   const inCanvas=page==='shield'&&gmView.prepTab==='note'&&gmView.vaultMode==='canvas';
 
   const focusHandle=document.activeElement?.closest('[data-vault-move],[data-size]');
@@ -1277,6 +1386,8 @@ function render() {
 }
 
 function observeRolls(row) {
+  if(row.id===current.id&&row.state?.worldClock)current.state.worldClock=row.state.worldClock;
+  if(row.id===current.id&&Array.isArray(row.state?.phoneAlerts)){current.state.phoneAlerts=row.state.phoneAlerts;observePhoneAlerts(row);}
   if(row.id===current.id&&Array.isArray(row.state?.checkRequests)&&row.rev>=Math.max(current.rev,sceneRevision)){
     if(row.checkVersion)checkStamp=row.checkVersion;
     current.state.checkRequests=row.state.checkRequests;
@@ -1607,8 +1718,8 @@ function tableTokenForm(token={}) {
       input('name','Nome visível aos jogadores',token.name,'text','maxlength="80" placeholder="Usar nome da ficha"')+
      '</div>'+
      '<div data-private-token-name '+(token.characterId||token.kind==='item'?'hidden':'')+'>'+input('realName','Nome verdadeiro (somente o mestre)',token.realName||'','text','maxlength="80" placeholder="Opcional"')+'</div>'+
-     '<div class="studio-presets"><span class="studio-label">Tamanho no mapa</span><div class="studio-chip-row">'+['1','2','3','4'].map(n=>'<button type="button" class="btn small '+(sz===n?'primary':'ghost')+'" data-token-size-chip="'+n+'">'+n+' × '+n+'</button>').join('')+'</div></div>'+
-     '<div hidden>'+select('size','Tamanho em células',{1:'1 × 1',2:'2 × 2',3:'3 × 3',4:'4 × 4'},sz)+'</div>'+
+     '<div class="studio-presets"><span class="studio-label">Tamanho no mapa (células)</span><div class="studio-chip-row">'+[['0.5','0,5× Pet'],['1','1× Médio'],['1.5','1,5×'],['2','2× Grande'],['3','3× Enorme'],['4','4× Imenso'],['6','6× Colossal']].map(([n,lbl])=>'<button type="button" class="btn small '+(Number(sz)===Number(n)?'primary':'ghost')+'" data-token-size-chip="'+n+'">'+lbl+'</button>').join('')+'</div></div>'+
+     input('size','Tamanho personalizado (0,25 a 8 células)',sz,'number','required min="0.25" max="8" step="0.25"')+
      renderTokenAppearance(token,current.state.characters,{includePreview:false})+
      '<details class="studio-advanced"'+(vision.enabled?' open':'')+'><summary>Campo de visão e direção</summary><div class="studio-advanced-body">'+
       '<label class="check"><input type="checkbox" name="visionEnabled" '+(vision.enabled?'checked':'')+'> Este token enxerga na escuridão</label>'+
@@ -2194,6 +2305,55 @@ const handlers = {
       if(Number(node.dataset.delta)<0)toast(remaining===0?'Último uso consumido.':('Uso consumido. Restam '+remaining+'.'));
     }finally{node.disabled=false;}
   },
+  async itemTrack(id,node){
+    if(node.disabled)return;
+    const ownership=credentials,version=Number(node.dataset.version),value=Number(node.dataset.trackValue);
+    node.disabled=true;
+    try{
+      await action('itemTrack',{id,version,value});
+      if(credentials!==ownership)return;
+      if(dialog.open&&dialog.dataset.inventoryId===id)handlers.itemOpen(id);
+    }finally{node.disabled=false;}
+  },
+  worldClockEdit(){
+    if(!current.master)return;
+    const clk=current.state.worldClock||{time:'09:00',day:'Dia 1'};
+    modal('🕒 Horário global da campanha',
+      '<p class="muted">Celulares sem horário fixo acompanham automaticamente este relógio, mantendo a linha do tempo das mensagens coerente.</p>'+
+      '<div class="actions" style="margin-bottom:.7rem">'+
+        button('+5 min','worldClockStep','small','','5')+
+        button('+15 min','worldClockStep','small','','15')+
+        button('+1 hora','worldClockStep','small','','60')+
+        button('−15 min','worldClockStep','small ghost','','-15')+
+      '</div>'+
+      '<div class="form-grid">'+
+        input('time','Horário (HH:MM)',clk.time||'09:00','text','required maxlength="5" placeholder="14:30"')+
+        input('day','Dia / Data (opcional)',clk.day||'','text','maxlength="40" placeholder="Ex.: Dia 2 · 14/10"')+
+      '</div>'+submit('Atualizar horário'),'worldClock');
+  },
+  async worldClockStep(delta){
+    if(!current.master)return;
+    await action('worldClock',{deltaMinutes:Number(delta)});
+    if(dialog.open)handlers.worldClockEdit();
+  },
+  phoneLiveMessage(itemId){
+    if(!current.master)return;
+    const item=(current.state.inventory||[]).find(i=>i.id===itemId&&i.kind==='phone');
+    if(!item)return;
+    const existingContacts=[...new Set((item.phone?.threads||[]).map(t=>t.contact))];
+    const defaultTime=current.state.worldClock?.time||'';
+    modal('✉ Enviar mensagem ao vivo',
+      '<input type="hidden" name="id" value="'+esc(item.id)+'"><input type="hidden" name="version" value="'+esc(item.version||0)+'">'+
+      '<p class="muted">A mensagem chega imediatamente ao celular <strong>'+esc(item.name)+'</strong> com uma notificação discreta na tela do jogador.</p>'+
+      input('contact','Remetente (ex.: Mãe, Chefe, Desconhecido)','','text','required maxlength="60" list="phone-contacts-list" autocomplete="off"')+
+      '<datalist id="phone-contacts-list">'+existingContacts.map(c=>'<option value="'+esc(c)+'">').join('')+'</datalist>'+
+      '<div class="form-grid">'+
+        select('from','Tipo',{them:'Recebida (notifica o jogador)',me:'Enviada pelo dono do celular',system:'Aviso do sistema'},'them')+
+        input('time','Horário (vazio usa o relógio global)',defaultTime,'text','maxlength="16" placeholder="Ex.: 14:35"')+
+      '</div>'+
+      textarea('text','Mensagem','','rows="3" required maxlength="1000" placeholder="Digite a mensagem..."')+
+      submit('Enviar mensagem'),'phoneLiveMessage');
+  },
   journalEdit(id){const entry=current.state.journal?.find(e=>e.id===id);if(id&&(!entry||!current.master&&!entry.canEdit))return;modal(entry?'Editar documento':'Novo documento',journalEditor(entry,currentView(),gmUI()),'journal');},
   journalCollapse(id){journalView.collapsed=journalView.collapsed.includes(id)?journalView.collapsed.filter(x=>x!==id):[...journalView.collapsed,id];render();},
   async journalShow(id){const e=current.state.journal?.find(e=>e.id===id);if(e)await action('journalPublish',{id,version:e.version,audience:'all'});},
@@ -2708,6 +2868,16 @@ const handlers = {
     await action('sheetCounter',{id:sheetId,field,step});
     restoreResourceFocus('sheetCounter',field,step);
   },
+  async sheetTrack(field,node) {
+    const value=Number(node.dataset.trackValue);
+    if (!Number.isInteger(value)) return;
+    await action('sheetTrack',{id:sheetId,field,value});
+  },
+  async sheetPortraitSelect(portraitId) {
+    if (!portraitId) return;
+    await action('sheetPortraitSelect',{id:sheetId,portraitId});
+    toast('Retrato em destaque atualizado na ficha e no token.');
+  },
   sheetSkill(id) {editSheetEntry('skills',id);},
   sheetAbility(id) {editSheetEntry('abilities',id);},
   async sheetFavorite(entry) {
@@ -2720,9 +2890,22 @@ const handlers = {
       '<input type="hidden" name="category" value="'+category+'"><input type="hidden" name="entry" value="'+esc(entry)+'">'+submit('Confirmar remoção'),'sheetEntryDelete');
   },
   sheetPortrait() {
-    const c=currentSheet(),base=c.injury?c.basePortrait:c.portrait;
-    modal('Retrato do personagem',(base?'<img class="injury-preview" data-portrait="'+esc(base.id)+'" alt="Retrato habitual" hidden>':'')+'<p class="muted">Envie uma imagem PNG, JPG, WebP ou GIF de até 3 MB.</p>'+
+    const c=currentSheet(),all=characterPortraits(c),active=activeCharacterPortrait(current.state,c);
+    const gallery=all.length?'<div class="portrait-modal-list">'+all.map(item=>
+      '<div class="portrait-modal-card'+(active?.id===item.id?' is-active':'')+'">'+
+        '<img data-portrait="'+esc(item.id)+'" alt="'+esc(item.label)+'" hidden>'+
+        '<div><strong>'+esc(item.label)+'</strong><small class="muted">'+(active?.id===item.id?'Em destaque (ficha e token)':'Disponível')+'</small></div>'+
+        '<div class="actions">'+(active?.id!==item.id?button('Usar','sheetPortraitSelect','small primary','',item.id):'')+
+        button('Remover','sheetPortraitDelete','small ghost danger','',item.isMain?'':item.id)+'</div></div>'
+    ).join('')+'</div>':'<p class="muted">Nenhum retrato enviado ainda.</p>';
+    const canExtra=(c.portraits||[]).length<6;
+    modal('Retratos do personagem',
+      gallery+
+      '<hr><p class="muted">Envie uma imagem PNG, JPG, WebP ou GIF de até 3 MB. O retrato em destaque é exibido automaticamente no token da mesa.</p>'+
       '<input type="hidden" name="kind" value="portrait"><input type="hidden" name="character" value="'+esc(sheetId)+'">'+
+      select('variant','Destino da imagem',{main:c.portrait?'Substituir retrato principal':'Definir como retrato principal',...(canExtra?{extra:'Adicionar retrato extra à galeria ('+(c.portraits||[]).length+'/6)'}:{})},c.portrait&&canExtra?'extra':'main')+
+      input('portraitLabel','Legenda (para retrato extra, ex.: Forma lupina, Sem armadura)','','text','maxlength="40" placeholder="Opcional"')+
+      '<label class="check"><input type="checkbox" name="activate" checked> Destacar imediatamente na ficha e no token</label>'+
       '<label>Imagem<input name="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" required></label>'+submit('Enviar retrato'),'upload');
   },
   sheetInjury(){
@@ -2738,7 +2921,50 @@ const handlers = {
       '<label>'+ (rule?'Substituir imagem (opcional)':'Retrato de pouca vida')+'<input name="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" '+(rule?'':'required')+'></label><small>PNG, JPG, WebP ou GIF de até 3 MB.</small>'+submit('Salvar retrato e limite')+remove,'sheetInjury');
   },
   async injuryRemove(){await action('injurySettings',{id:sheetId,remove:true});dialog.close();},
-  sheetPortraitDelete() {confirmDelete('sheetPortraitDelete',sheetId,'Remover o retrato?');},
+  async sheetPortraitDelete(portraitId) {
+    if (portraitId) {
+      await action('sheetPortraitDelete',{id:sheetId,portraitId});
+      if (dialog.open) handlers.sheetPortrait();
+      return;
+    }
+    confirmDelete('sheetPortraitDelete',sheetId,'Remover o retrato principal?');
+  },
+  companionEdit(companionId='') {
+    const c=currentSheet();if(!c)return;
+    const comp=companionId?(c.companions||[]).find(item=>item.id===companionId):null;
+    const statsText=(comp?.stats||[]).map(s=>s.label+': '+s.value).join('\n');
+    modal(comp?'Editar companheiro / pet':'Novo companheiro / pet',
+      '<input type="hidden" name="id" value="'+esc(c.id)+'"><input type="hidden" name="companionId" value="'+esc(comp?.id||'')+'">'+
+      input('name','Nome',comp?.name||'','text','required maxlength="80" placeholder="Ex.: Lobo Cinzento, Corvo, Drone"')+
+      input('role','Espécie / Papel (opcional)',comp?.role||'','text','maxlength="80" placeholder="Ex.: Companheiro animal, Familiar, Montaria"')+
+      textarea('stats','Atributos ou marcadores rápidos (até 4, um por linha: Rótulo: Valor)',statsText,'rows="3" placeholder="Ex.:\nVínculo: 3\nFaro: +2"')+
+      textarea('notes','Notas e habilidades',comp?.notes||'','rows="4" maxlength="1500" placeholder="Habilidades, comportamento, vínculo..."')+
+      submit(comp?'Salvar alterações':'Adicionar companheiro'),'companionSave');
+  },
+  companionPortrait(companionId) {
+    const c=currentSheet(),comp=(c?.companions||[]).find(item=>item.id===companionId);
+    if (!comp) return;
+    modal('Foto de '+esc(comp.name),
+      (comp.portrait?'<img class="injury-preview" data-portrait="'+esc(comp.portrait.id)+'" alt="'+esc(comp.name)+'" hidden>':'')+
+      '<p class="muted">PNG, JPG, WebP ou GIF de até 3 MB.</p>'+
+      '<input type="hidden" name="kind" value="portrait"><input type="hidden" name="character" value="'+esc(c.id)+'">'+
+      '<input type="hidden" name="variant" value="companion"><input type="hidden" name="companionId" value="'+esc(comp.id)+'">'+
+      '<label>Imagem<input name="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" required></label>'+submit('Salvar foto'),'upload');
+  },
+  companionDelete(companionId) {
+    const c=currentSheet(),comp=(c?.companions||[]).find(item=>item.id===companionId);
+    if (!comp) return;
+    modal('Remover companheiro?','<p>Remover <strong>'+esc(comp.name)+'</strong> da ficha?</p>'+
+      '<input type="hidden" name="id" value="'+esc(c.id)+'"><input type="hidden" name="companionId" value="'+esc(comp.id)+'">'+
+      submit('Confirmar remoção'),'companionDelete');
+  },
+  async companionToTable(companionId) {
+    if (!current.master) return;
+    const c=currentSheet(),comp=(c?.companions||[]).find(item=>item.id===companionId);
+    if (!comp) return;
+    await action('tokenAdd',{name:comp.name,color:c.color||'jade',size:0.5,sceneId:current.state.sceneId});
+    toast(comp.name+' adicionado à mesa (tamanho 0,5 célula).');
+  },
   sheetDie(faces) {
     if (!diceFaces.includes(Number(faces))) return;
     const before=sheetView.formula;
@@ -3136,12 +3362,20 @@ const forms = {
   async narration(data,form){const message=narrationFormData(new FormData(form));await action('narrationSend',message);localStorage.setItem('forja.narrationStyle.'+current.id,JSON.stringify(message.style));},
   ...sheetHistoryController.forms,
   async itemSave(data,form){
-    const file=form.elements?.portraitFile?.files?.[0],{portraitFile,portrait,sizeW,sizeH,grantCharacterId,...fields}=data;
+    const file=form.elements?.portraitFile?.files?.[0],{portraitFile,portrait,sizeW,sizeH,grantCharacterId,trackEnabled,trackLabel,trackMax,trackStyle,phoneTheme,phoneCarrier,phoneBattery,phoneTime,phoneLocked,phonePasscode,phonePasscodeHint,phoneNotifications,phoneThreads,phoneCalls,phoneNotes,...fields}=data;
     const sw=Number(sizeW),sh=Number(sizeH);
     const size=Number.isInteger(sw)&&sw>=1&&sw<=4&&Number.isInteger(sh)&&sh>=1&&sh<=4?{w:sw,h:sh}:undefined;
-    const payload={...fields,...(size?{size}:{}),version:Number(data.version),id:data.id||undefined,removePortrait:data.removePortrait==='on'};
+    const existingItem=data.id?(current.state.inventory||[]).find(i=>i.id===data.id):null;
+    const maxPips=Math.max(1,Math.min(20,Math.trunc(Number(trackMax)||5)));
+    const track=trackEnabled==='on'
+      ? {label:(trackLabel||'').trim()||'Trilha',max:maxPips,value:Math.min(existingItem?.track?.value??0,maxPips),style:trackStyle||'dots'}
+      : null;
+    const payload={...fields,...(size?{size}:{}),track,version:Number(data.version),id:data.id||undefined,removePortrait:data.removePortrait==='on'};
     delete payload.phoneFiles;
-    if(data.kind==='phone')payload.photos=await preparePhonePhotos(form,current.state.inventory?.find(i=>i.id===data.id));
+    if(data.kind==='phone'){
+      payload.photos=await preparePhonePhotos(form,existingItem);
+      payload.phone=parsePhoneForgeData(data);
+    }
     const prevIds=new Set((current.state.inventory||[]).map(i=>i.id));
     let row;
     if(!file?.size){
@@ -3399,7 +3633,21 @@ const forms = {
     if(!file?.size)return action('injurySettings',{id:sheetId,resource,threshold});
     return forms.upload({kind:'portrait',file,character:sheetId,injury:{resource,threshold}});
   },
-  async upload({kind,file,character,cellPixels,sceneId,injury}) {
+  worldClock:data=>action('worldClock',{time:data.time,day:data.day}),
+  async phoneLiveMessage(data){
+    await action('phoneLiveMessage',{id:data.id,version:Number(data.version),contact:data.contact,from:data.from,time:data.time,text:data.text});
+    toast('Mensagem enviada ao celular.');
+  },
+  companionSave(data) {
+    const stats=String(data.stats||'').split(/\r?\n/).map(line=>{
+      const idx=line.indexOf(':');
+      if (idx<0) return {label:line.trim(),value:''};
+      return {label:line.slice(0,idx).trim(),value:line.slice(idx+1).trim()};
+    }).filter(s=>s.label).slice(0,4);
+    return action('companionSave',{id:data.id,...(data.companionId?{companionId:data.companionId}:{}),name:data.name,role:data.role,notes:data.notes,stats});
+  },
+  companionDelete:data=>action('companionDelete',{id:data.id,companionId:data.companionId}),
+  async upload({kind,file,character,cellPixels,sceneId,injury,variant,portraitLabel,activate,companionId}) {
     await ensureCampaign();
     const access = credentials;
     const mapHeaders=kind==='map'?{'X-Scene-Id':sceneId||current.state.sceneId||''}:{};
@@ -3407,7 +3655,14 @@ const forms = {
       const dimensions=await readMapDimensions(file);
       Object.assign(mapHeaders,{'X-Map-Width':String(dimensions.width),'X-Map-Height':String(dimensions.height),'X-Grid-Cell-Size':String(cellPixels||100)});
     }
-    const response = await request(campaignPath()+'/'+kind,{method:'POST',headers:{'Content-Type':file.type,'X-File-Name':encodeURIComponent(file.name),...mapHeaders,...(injury?{'X-Portrait-Variant':'injury','X-Life-Resource':encodeURIComponent(injury.resource),'X-Life-Threshold':injury.threshold}:{}),...(character?{'X-Character-Id':character}:{})},body:file});
+    const portraitHeaders=injury
+      ? {'X-Portrait-Variant':'injury','X-Life-Resource':encodeURIComponent(injury.resource),'X-Life-Threshold':injury.threshold}
+      : variant==='extra'
+        ? {'X-Portrait-Variant':'extra','X-Portrait-Label':encodeURIComponent(portraitLabel||''),'X-Portrait-Activate':activate==='on'?'1':'0'}
+        : variant==='companion'
+          ? {'X-Portrait-Variant':'companion','X-Companion-Id':companionId||''}
+          : {};
+    const response = await request(campaignPath()+'/'+kind,{method:'POST',headers:{'Content-Type':file.type,'X-File-Name':encodeURIComponent(file.name),...mapHeaders,...portraitHeaders,...(character?{'X-Character-Id':character}:{})},body:file});
     const row = await response.json();
     if (credentials===access && row.rev>=current.rev) {setCurrent(row);render();}
   }
@@ -3995,4 +4250,16 @@ initialize();
   try{await action('gmCardToggle',{id:node.dataset.gmTask,itemId:node.dataset.gmItem,done:node.checked});}catch(error){node.checked=!node.checked;toast(error.message);}finally{node.disabled=false;}
  });
 
-dialog.addEventListener('click',event=>phoneClick(event.target));
+dialog.addEventListener('click',event=>phoneClick(event.target,{
+  async onUnlock({id,version,code,errEl,input,chassis}){
+    try{
+      await action('phoneUnlock',{id,version,code});
+      toast('Celular desbloqueado!');
+      if(dialog.open&&dialog.dataset.inventoryId===id)handlers.itemOpen(id);
+    }catch(error){
+      if(errEl){errEl.textContent=error.message||'Senha incorreta.';errEl.hidden=false;}
+      if(input){input.value='';input.focus();}
+      if(chassis){chassis.classList.remove('is-shaking');void chassis.offsetWidth;chassis.classList.add('is-shaking');}
+    }
+  }
+}));

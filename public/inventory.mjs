@@ -1,5 +1,7 @@
 import {inventoryKinds as kinds,readingKinds,canEquipKind} from '../model.mjs';
 import {BAG_PRESETS,defaultBagConfig,defaultItemSize,itemSize,resolveBagLayout} from '../inventory-bag-model.mjs';
+import {renderImmersivePhone,handlePhoneClick,renderPhoneForgeFields,parsePhoneForgeData} from './phone-ui.mjs';
+export {parsePhoneForgeData};
 
 const readable=kind=>Object.hasOwn(readingKinds,kind)||kind==='custom';
 
@@ -73,6 +75,8 @@ export function updateReadingFields(form){
  if(form.elements.categoryName)form.elements.categoryName.required=kind==='custom';
  const phone=form.querySelector('[data-phone-help]');
  if(phone)phone.hidden=kind!=='phone';
+ const plain=form.querySelector('[data-item-plain-content]');
+ if(plain)plain.hidden=kind==='phone';
  const usesBox=form.querySelector('[data-item-uses-field]');
  if(usesBox){
   usesBox.hidden=kind!=='consumable';
@@ -117,41 +121,13 @@ export function updateForgePreview(form){
 }
 
 const photoSource=value=>typeof value==='string'&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(value);
-function phoneReader(e,esc){
- const photos=(e.photos||[]).filter(p=>photoSource(p?.src));
- const thumb=(photo,i)=>'<button type="button" class="phone-thumb" data-phone-photo="'+i+'" aria-label="Ampliar '+esc(photo.name)+'"><img loading="lazy" alt="'+esc(photo.name)+'" src="'+photo.src+'"></button>';
- const chats=new Map();
- for(const block of (e.content||'').split(/\r?\n\s*\r?\n/).filter(Boolean)){
-   const [first,...lines]=block.split(/\r?\n/),contact=lines.length?first:'Mensagens';
-   if(!chats.has(contact))chats.set(contact,[]);
-   const bubbles=chats.get(contact);
-   for(const line of lines.length?lines:[first]){
-     const outgoing=line.startsWith('>'),message=outgoing?line.slice(1).trim():line;
-     const index=photos.findIndex(p=>message==='[foto:'+p.name+']');
-     bubbles.push('<div class="phone-bubble '+(outgoing?'sent':'')+'">'+(index>=0?thumb(photos[index],index):esc(message))+'</div>');
-   }
- }
- const apps='<nav aria-label="Aplicativos"><button type="button" data-phone-app="messages" aria-pressed="true">Mensagens</button><button type="button" data-phone-app="photos" aria-pressed="false">Fotos · '+photos.length+'</button></nav>';
- return '<section data-document="phone" class="item-reading reading-phone"><h4>'+esc(e.origin||e.name)+'</h4>'+apps+'<div data-phone-screen="messages">'+([...chats].map(([name,lines])=>'<details><summary>'+esc(name)+'</summary>'+lines.join('')+'</details>').join('')||'<p>Nenhuma conversa.</p>')+'</div><div data-phone-screen="photos" hidden><div class="phone-gallery">'+(photos.map(thumb).join('')||'<p>Nenhuma foto.</p>')+'</div></div><div data-phone-viewer hidden><button type="button" data-phone-back>‹ Voltar</button><img alt=""><p></p></div></section>';
-}
-export function phoneClick(target){
- const phone=target.closest('.reading-phone');if(!phone)return;
- const button=target.closest('button');if(!button)return;
- const viewer=phone.querySelector('[data-phone-viewer]'),nav=phone.querySelector('nav');
- if(button.hasAttribute('data-phone-photo')){
-   const image=button.querySelector('img');viewer.querySelector('img').src=image.src;viewer.querySelector('img').alt=image.alt;viewer.querySelector('p').textContent=image.alt;
-   phone.querySelector('[data-phone-screen]:not([hidden])').hidden=true;nav.hidden=true;viewer.hidden=false;viewer.querySelector('button').focus();return;
- }
- const app=button.dataset.phoneApp||nav.querySelector('[aria-pressed=true]').dataset.phoneApp;
- viewer.hidden=true;nav.hidden=false;
- for(const tab of nav.querySelectorAll('button'))tab.setAttribute('aria-pressed',String(tab.dataset.phoneApp===app));
- for(const screen of phone.querySelectorAll('[data-phone-screen]'))screen.hidden=screen.dataset.phoneScreen!==app;
- if(button.hasAttribute('data-phone-back'))nav.querySelector('[aria-pressed=true]').focus();
+export function phoneClick(target,options){
+ handlePhoneClick(target,options);
 }
 export async function preparePhonePhotos(form,item){
  const existing=(item?.photos||[]).filter((_,i)=>!form.querySelector('[data-remove-photo="'+i+'"]')?.checked);
- const files=[...form.elements.phoneFiles.files];
- if(existing.length+files.length>6)throw new Error('Escolha até seis fotos por celular.');
+ const files=[...(form.elements.phoneFiles?.files||[])];
+ if(existing.length+files.length>8)throw new Error('Escolha até oito fotos por celular.');
  for(const file of files){
    if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>12*1024*1024)throw new Error('Use fotos PNG, JPG ou WebP de até 12 MB.');
    if(existing.some(p=>p.name===file.name))throw new Error('Escolha fotos com nomes diferentes.');
@@ -164,8 +140,8 @@ export async function preparePhonePhotos(form,item){
  }
  return existing;
 }
-function readingCard(e,esc){
- if(e.kind==='phone')return phoneReader(e,esc);
+function readingCard(e,esc,row){
+ if(e.kind==='phone')return renderImmersivePhone(e,{esc,worldClock:row?.state?.worldClock||null,master:Boolean(row?.master)});
  if(!readable(e.kind)||!e.content&&!e.origin)return '';
  return '<section data-document="'+esc(e.kind)+'" class="item-reading '+(e.kind==='diaryPage'?'reading-diary':'reading-paper')+'"><h4>'+esc(e.categoryName||kinds[e.kind])+'</h4>'+(e.origin?'<small>'+esc(e.origin)+'</small>':'')+'<p>'+esc(e.content||'')+'</p></section>';
 }
@@ -182,6 +158,21 @@ export function updateItemAccent(root){
 }
 export const itemPortrait=(e,esc)=>e.portrait&&typeof e.portrait==='object'&&e.portrait.id?'<img class="item-portrait" hidden data-portrait="'+esc(e.portrait.id)+'" alt="Retrato de '+esc(e.name)+'">':/^https?:\/\//i.test(e.portrait||'')?'<img class="item-portrait" src="'+esc(e.portrait)+'" alt="Retrato de '+esc(e.name)+'" loading="lazy" referrerpolicy="no-referrer">':'<div class="item-portrait item-placeholder" aria-hidden="true">'+itemIcon(e.kind)+'</div>';
 export function itemIdentity(e,ui){const {esc}=ui;return '<header class="item-identity" '+(readable(e.kind)?'data-document="'+esc(e.kind)+'" ':'')+'style="'+itemTheme(e)+'"><div class="item-art">'+itemPortrait(e,esc)+'</div><p class="item-category">'+esc(e.categoryName||kinds[e.kind]||e.kind||'Item')+(e.rarity?' <span aria-hidden="true">·</span> '+esc(e.rarity):'')+'</p><h3 class="item-name">'+esc(e.name)+'</h3></header>';}
+
+function itemTrackMarkup(e,row,ui){
+ if(!e.track)return '';
+ const {esc}=ui;
+ const canEdit=Boolean(row.master||e.characterId&&row.characterId===e.characterId);
+ const styles={dots:['●','○'],squares:['■','□'],hearts:['♥','♡'],shields:['◆','◇']};
+ const [onChar,offChar]=styles[e.track.style]||styles.dots;
+ const pips=Array.from({length:e.track.max},(_,i)=>{
+  const num=i+1,on=num<=e.track.value,nextVal=num===e.track.value?num-1:num;
+  return canEdit
+   ? '<button type="button" class="item-track-pip'+(on?' is-on':'')+'" data-act="itemTrack" data-id="'+esc(e.id)+'" data-version="'+esc(e.version)+'" data-track-value="'+nextVal+'" aria-pressed="'+on+'" title="'+esc(e.track.label)+': '+num+'/'+e.track.max+'">'+(on?onChar:offChar)+'</button>'
+   : '<span class="item-track-pip'+(on?' is-on':'')+'">'+(on?onChar:offChar)+'</span>';
+ }).join('');
+ return '<div class="item-track-box"><div class="item-track-head"><strong>'+esc(e.track.label)+'</strong><small>'+e.track.value+' / '+e.track.max+'</small></div><div class="item-track-pips" role="group" aria-label="'+esc(e.track.label)+'">'+pips+'</div></div>';
+}
 
 function usageBar(e,ui,controls=false,restore=false){
  if(e.kind!=='consumable')return '';
@@ -422,9 +413,17 @@ export function itemEditor(e,row,ui){
     area('description','Descrição para o jogador',e?.description||'','rows="3" maxlength="8000" placeholder="Aparência, história ou sensação do item..."')+
     area('properties','Propriedades, dano e regras',e?.properties||'','rows="2" maxlength="4000" placeholder="Ex.: 1d8 cortante · +1 em ataques · Recupera 2d4+2 PV"')+
     '<details class="forge-advanced" data-item-reading '+(readable(kind)?'open':'hidden')+'><summary>Conteúdo legível / Documento / Celular</summary><div class="forge-advanced-body">'+
-     input('origin','Autor, remetente ou data (opcional)',e?.origin||'','text','maxlength="160"')+
-     '<div data-phone-help '+(kind==='phone'?'':'hidden')+'><label>Fotos do celular<input type="file" multiple name="phoneFiles" accept="image/jpeg,image/png,image/webp"></label>'+(e?.photos||[]).map((p,i)=>'<label><input type="checkbox" data-remove-photo="'+i+'"> Remover '+esc(p.name)+'</label>').join('')+'<small>Até 6 fotos. Comece cada conversa pelo nome do contato, separe conversas por linha em branco e use &gt; para enviadas.</small></div>'+
-     area('content','Texto que o portador pode ler',e?.content||'','rows="6" maxlength="24000"')+
+     input('origin','Dono / Autor / Remetente (opcional)',e?.origin||'','text','maxlength="160"')+
+     renderPhoneForgeFields({...e,kind},{esc,input,select,area,worldClock:row?.state?.worldClock||null})+
+     '<div data-item-plain-content '+(kind==='phone'?'hidden':'')+'>'+area('content','Texto que o portador pode ler',e?.content||'','rows="6" maxlength="24000"')+'</div>'+
+    '</div></details>'+
+    '<details class="forge-advanced"'+(e?.track?' open':'')+'><summary>Trilha / Marcador do item (ex.: Corrupção, Cargas)</summary><div class="forge-advanced-body">'+
+     '<label class="check"><input type="checkbox" name="trackEnabled" '+(e?.track?'checked':'')+'> Ativar trilha de caixas neste item</label>'+
+     '<div class="form-grid">'+
+      input('trackLabel','Nome da trilha',e?.track?.label||'','text','maxlength="60" placeholder="Ex.: Corrupção mental, Cargas"')+
+      input('trackMax','Total de caixas (1 a 20)',e?.track?.max??5,'number','min="1" max="20" step="1"')+
+      select('trackStyle','Estilo visual',{dots:'● ○ Bolinhas',squares:'■ □ Caixas',hearts:'♥ ♡ Corações',shields:'◆ ◇ Escudos'},e?.track?.style||'dots')+
+     '</div>'+
     '</div></details>'+
     '<details class="forge-advanced"><summary>Vínculo com Diário e Segredos do Mestre</summary><div class="forge-advanced-body">'+
      select('journalId','Documento relacionado no diário',{'':'Sem vínculo',...Object.fromEntries((row.state.journal||[]).map(j=>[j.id,j.title]))},e?.journalId||'')+
@@ -443,7 +442,7 @@ export function itemDetails(e,row,ui){
  const {esc,button}=ui;
  const journal=row.state.journal?.find(j=>j.id===e.journalId);
  const sz=itemSize(e);
- return '<article class="item-details" style="'+itemTheme(e)+'">'+itemIdentity(e,ui)+usageBar(e,ui,Boolean(e.characterId)&&(row.master||row.characterId===e.characterId),true)+'<section class="item-description" aria-label="Descrição do item"><p class="journal-body">'+esc(e.description||'Sem descrição.')+'</p></section>'+readingCard(e,esc)+(e.properties?'<section class="item-properties"><h4>Propriedades e efeitos</h4><p class="journal-body">'+esc(e.properties)+'</p></section>':'')+'<dl class="item-facts"><div><dt>Peso por unidade</dt><dd>'+esc(e.weight)+' kg</dd></div><div><dt>Valor</dt><dd>'+esc(e.value||'—')+'</dd></div><div><dt>Espaço na mochila</dt><dd>'+sz.w+' × '+sz.h+'</dd></div>'+(e.characterId?'<div><dt>Quantidade</dt><dd>'+esc(e.quantity)+' unidades</dd></div><div><dt>Local</dt><dd>'+(e.equipped?'Equipado':'Na mochila')+'</dd></div>':'')+'</dl>'+(e.characterId&&e.notes?'<section class="item-properties"><h4>Suas anotações</h4><p class="journal-body">'+esc(e.notes)+'</p></section>':'')+(journal?'<aside class="panel"><h3>Diário · '+esc(journal.title)+'</h3><p class="journal-body">'+esc(journal.body)+'</p></aside>':'')+(row.master&&e.gmNotes?'<details class="journal-secret"><summary>Segredos do mestre</summary><p class="journal-body">'+esc(e.gmNotes)+'</p></details>':'')+'<div class="actions item-detail-actions">'+equipControl(e,row,ui)+(e.characterId?button('Quantidade e anotações','itemManage','primary','',e.id):'')+(!row.master&&e.characterId===row.characterId&&e.characterId?button('Compartilhar por tempo limitado','shareMaterial','small','','item/'+e.id)+(e.quantity>0?button('Entregar a um aliado','playerTransfer','small','',e.id):''):'')+(row.master?button('Editar na Forja','itemEdit','','',e.id)+(!e.characterId?button('Entregar','itemGrant','','',e.id)+button('Colocar na mesa','lootPlace','','',e.id)+button('Duplicar','itemDuplicate','ghost','',e.id):'')+button('Excluir de todos os inventários','itemDelete','danger','',e.id):row.characterId&&e.characterId===row.characterId?button('Descartar item','itemDelete','danger','',e.id):'')+'</div></article>';
+ return '<article class="item-details" style="'+itemTheme(e)+'">'+itemIdentity(e,ui)+usageBar(e,ui,Boolean(e.characterId)&&(row.master||row.characterId===e.characterId),true)+itemTrackMarkup(e,row,ui)+'<section class="item-description" aria-label="Descrição do item"><p class="journal-body">'+esc(e.description||'Sem descrição.')+'</p></section>'+readingCard(e,esc,row)+(e.properties?'<section class="item-properties"><h4>Propriedades e efeitos</h4><p class="journal-body">'+esc(e.properties)+'</p></section>':'')+'<dl class="item-facts"><div><dt>Peso por unidade</dt><dd>'+esc(e.weight)+' kg</dd></div><div><dt>Valor</dt><dd>'+esc(e.value||'—')+'</dd></div><div><dt>Espaço na mochila</dt><dd>'+sz.w+' × '+sz.h+'</dd></div>'+(e.characterId?'<div><dt>Quantidade</dt><dd>'+esc(e.quantity)+' unidades</dd></div><div><dt>Local</dt><dd>'+(e.equipped?'Equipado':'Na mochila')+'</dd></div>':'')+'</dl>'+(e.characterId&&e.notes?'<section class="item-properties"><h4>Suas anotações</h4><p class="journal-body">'+esc(e.notes)+'</p></section>':'')+(journal?'<aside class="panel"><h3>Diário · '+esc(journal.title)+'</h3><p class="journal-body">'+esc(journal.body)+'</p></aside>':'')+(row.master&&e.gmNotes?'<details class="journal-secret"><summary>Segredos do mestre</summary><p class="journal-body">'+esc(e.gmNotes)+'</p></details>':'')+'<div class="actions item-detail-actions">'+equipControl(e,row,ui)+(e.characterId?button('Quantidade e anotações','itemManage','primary','',e.id):'')+(!row.master&&e.characterId===row.characterId&&e.characterId?button('Compartilhar por tempo limitado','shareMaterial','small','','item/'+e.id)+(e.quantity>0?button('Entregar a um aliado','playerTransfer','small','',e.id):''):'')+(row.master?button('Editar na Forja','itemEdit','','',e.id)+(!e.characterId?button('Entregar','itemGrant','','',e.id)+button('Colocar na mesa','lootPlace','','',e.id)+button('Duplicar','itemDuplicate','ghost','',e.id):'')+button('Excluir de todos os inventários','itemDelete','danger','',e.id):row.characterId&&e.characterId===row.characterId?button('Descartar item','itemDelete','danger','',e.id):'')+'</div></article>';
 }
 
 export function itemManageForm(e,ui){const {esc,input,area,submit}=ui;return hidden(e,esc)+input('quantity','Quantidade (0 para esgotado)',e.quantity,'number','required min="0" max="999999" step="1"')+(canEquipKind(e.kind)?'<label class="check"><input type="checkbox" name="equipped" '+(e.equipped?'checked':'')+'>Equipado</label>':'')+area('notes','Anotações do portador',e.notes||'','maxlength="4000" rows="5"')+submit('Salvar inventário');}

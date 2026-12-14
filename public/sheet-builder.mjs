@@ -1,9 +1,9 @@
-import {displaySheetFormula,minimalStarterFields} from '../model.mjs';
+import {displaySheetFormula,minimalStarterFields,narrativeStarterFields,trackStyles,normalizeIdentityConfig,normalizeModuleConfig,parseTrackValue} from '../model.mjs';
 import {bentoPresets} from '../sheet-layout.mjs';
 import {downloadSheetTemplate} from './sheet-templates.mjs';
 
-const fieldTypeLabels={number:'Atributo numérico',counter:'Barra de recurso',check:'Caixa de marcação',text:'Texto curto',long:'Texto longo'};
-const fieldTypeIcons={number:'#',counter:'▰',check:'☑',text:'T',long:'¶'};
+const fieldTypeLabels={number:'Atributo numérico',counter:'Barra de recurso',track:'Trilha de caixas',select:'Lista de opções',check:'Caixa de marcação',text:'Texto curto',long:'Texto longo'};
+const fieldTypeIcons={number:'#',counter:'▰',track:'●○',select:'▾',check:'☑',text:'T',long:'¶'};
 const defaultResourceColor='#34d399';
 const testBasePresets=['1d20','2d6','3d6','1d100','1d12','1d10','1d6'];
 
@@ -11,13 +11,15 @@ const uid=prefix=>prefix+'-'+(globalThis.crypto?.randomUUID?.().slice(0,12)||Mat
 
 export function draftFromCampaign(state){
   const starter=state.sheetStarter||{};
-  const fields=structuredClone(state.fields?.length?state.fields:minimalStarterFields);
+  const fields=structuredClone(Array.isArray(state.fields)?state.fields:minimalStarterFields);
   return {
     name:'Padrão da campanha',
     description:'Modelo aplicado automaticamente às fichas desta campanha.',
     testBase:starter.testBase||'1d20',
     mosaicPreset:starter.mosaicPreset||'tactical',
     bodyStressEnabled:Boolean(starter.bodyStressEnabled),
+    identity:normalizeIdentityConfig(starter.identity),
+    modules:normalizeModuleConfig(starter.modules),
     shared:true,
     fields,
     skills:structuredClone(starter.skills||[]),
@@ -35,8 +37,10 @@ export function draftFromTemplate(item){
     testBase:item.testBase||'1d20',
     mosaicPreset:item.mosaicPreset||'tactical',
     bodyStressEnabled:Boolean(item.bodyStressEnabled),
+    identity:normalizeIdentityConfig(item.identity),
+    modules:normalizeModuleConfig(item.modules),
     shared:Boolean(item.shared),
-    fields:structuredClone(item.fields||minimalStarterFields),
+    fields:structuredClone(item.fields||narrativeStarterFields),
     skills:structuredClone(item.skills||[]),
     rollButtons:structuredClone(item.rollButtons||[]),
     abilities:structuredClone(item.abilities||[]),
@@ -52,8 +56,10 @@ export function blankTemplateDraft(){
     testBase:'1d20',
     mosaicPreset:'tactical',
     bodyStressEnabled:false,
+    identity:normalizeIdentityConfig(),
+    modules:normalizeModuleConfig(),
     shared:true,
-    fields:structuredClone(minimalStarterFields).map((f,i)=>({...f,id:uid('f'+i)})),
+    fields:structuredClone(narrativeStarterFields).map((f,i)=>({...f,id:uid('f'+i)})),
     skills:[],
     rollButtons:[],
     abilities:[],
@@ -62,7 +68,7 @@ export function blankTemplateDraft(){
   };
 }
 
-export function createSheetBuilder({action,esc,report,onClose,onImport}){
+export function createSheetBuilder({action,esc,report,onClose,onImport,confirmSync}){
   let mode='campaign'; // 'campaign' | 'template' | 'new-template'
   let templateId='';
   let templateVersion=0;
@@ -152,11 +158,25 @@ export function createSheetBuilder({action,esc,report,onClose,onImport}){
         '<div class="sb-counter-head">'+grip+'<span>'+esc(field.label)+'</span><strong>'+esc(now||'0')+' / '+esc(max||'0')+'</strong>'+delBtn+'</div>'+
         '<div class="sb-meter"><i style="width:'+pct+'%;background:'+esc(color)+'"></i></div></div>';
     }
+    if(field.type==='track'){
+      const parsed=parseTrackValue(field.initial,5);
+      const style=trackStyles[field.trackStyle]||trackStyles.dots;
+      const pips=Array.from({length:parsed.max},(_,i)=>'<span class="sb-pip'+(i<parsed.value?' is-on':'')+'">'+(i<parsed.value?style.on:style.off)+'</span>').join('');
+      return '<div class="sb-field-row sb-type-track'+(isSel?' is-selected':'')+'" data-sb-select="field:'+esc(field.id)+'"'+dragAttr+' tabindex="0">'+
+        '<div class="sb-counter-head">'+grip+'<span>'+esc(field.label)+'</span><strong>'+parsed.value+' / '+parsed.max+'</strong>'+delBtn+'</div>'+
+        '<div class="sb-track-pips">'+pips+'</div></div>';
+    }
+    if(field.type==='select'){
+      const opts=Array.isArray(field.options)?field.options:[];
+      return '<div class="sb-field-row sb-type-select'+(isSel?' is-selected':'')+'" data-sb-select="field:'+esc(field.id)+'"'+dragAttr+' tabindex="0">'+
+        '<div class="sb-text-head">'+grip+'<strong>'+esc(field.label)+'</strong>'+(field.inHeader?'<small class="sb-badge">Cabeçalho</small>':'')+delBtn+'</div>'+
+        '<p class="muted">▾ '+(opts.length?esc(opts.slice(0,4).join(' · '))+(opts.length>4?'…':''):'Sem opções definidas')+'</p></div>';
+    }
     if(field.type==='check'){
-      return '<div class="sb-field-row sb-type-check'+(isSel?' is-selected':'')+'" data-sb-select="field:'+esc(field.id)+'"'+dragAttr+' tabindex="0"><div class="sb-text-head">'+grip+'<label class="check"><input type="checkbox" disabled><span>'+esc(field.label)+'</span></label>'+delBtn+'</div></div>';
+      return '<div class="sb-field-row sb-type-check'+(isSel?' is-selected':'')+'" data-sb-select="field:'+esc(field.id)+'"'+dragAttr+' tabindex="0"><div class="sb-text-head">'+grip+'<label class="check"><input type="checkbox" disabled><span>'+esc(field.label)+'</span></label>'+(field.inHeader?'<small class="sb-badge">Cabeçalho</small>':'')+delBtn+'</div></div>';
     }
     return '<div class="sb-field-row sb-type-'+field.type+(isSel?' is-selected':'')+'" data-sb-select="field:'+esc(field.id)+'"'+dragAttr+' tabindex="0">'+
-      '<div class="sb-text-head">'+grip+'<strong>'+esc(field.label)+'</strong>'+delBtn+'</div>'+
+      '<div class="sb-text-head">'+grip+'<strong>'+esc(field.label)+'</strong>'+(field.inHeader?'<small class="sb-badge">Cabeçalho</small>':'')+delBtn+'</div>'+
       '<p class="muted">'+(field.initial?esc(field.initial):(field.type==='long'?'Bloco de texto longo preenchido pelo jogador…':'Texto curto…'))+'</p></div>';
   }
 
@@ -164,6 +184,16 @@ export function createSheetBuilder({action,esc,report,onClose,onImport}){
     const groups=groupsOf();
     const previewState={fields:draft.fields};
     const previewChar={layout:draft.fields,values:Object.fromEntries(draft.fields.map(f=>[f.id,f.initial]))};
+    const idCfg=normalizeIdentityConfig(draft.identity);
+    const headerFields=draft.fields.filter(f=>f.inHeader);
+    const idSel=!previewMode&&selected.kind==='identity';
+    const identityHtml='<section class="sb-group-card sb-identity-card'+(idSel?' is-selected':'')+'" data-sb-select="identity:" tabindex="0">'+
+      '<div class="sb-identity-preview">'+
+      (idCfg.showPortrait?'<div class="sb-avatar-preview" aria-hidden="true">🖼</div>':'')+
+      '<div class="sb-identity-copy"><strong>'+esc(idCfg.nameLabel)+' do personagem</strong>'+
+      (idCfg.showConcept?'<p class="muted">'+esc(idCfg.conceptLabel)+'</p>':'')+
+      (headerFields.length?'<div class="sb-header-chips">'+headerFields.map(f=>'<span class="sb-badge">'+esc(f.label)+': '+esc(f.initial||'—')+'</span>').join('')+'</div>':'<small class="muted">Clique aqui para editar rótulos de identidade, retrato e cabeçalho.</small>')+
+      '</div></div></section>';
     const fieldsHtml=groups.length?groups.map(([groupName,items])=>{
       const numbers=items.filter(f=>f.type==='number');
       const others=items.filter(f=>f.type!=='number');
@@ -203,35 +233,59 @@ export function createSheetBuilder({action,esc,report,onClose,onImport}){
 
     return '<section class="sb-stage'+(previewMode?' is-preview':'')+'" aria-label="Pré-visualização ao vivo da ficha">'+
       '<div class="sb-preview-banner">'+(previewMode?'<strong>Prévia como Jogador</strong><span>É assim que os jogadores verão as novas fichas criadas com este modelo.</span>':'<strong>Palco de edição</strong><span>Clique para configurar ou arraste blocos e seções para reorganizar livremente.</span>')+
-      '<span class="count-tag">Dado-base: '+esc(draft.testBase||'1d20')+'</span>'+(draft.bodyStressEnabled?'<span class="count-tag is-live">Estresse ativo</span>':'')+'</div>'+
-      '<div class="sb-canvas-grid">'+fieldsHtml+skillsHtml+rollsHtml+abilitiesHtml+'</div></section>';
+      '<span class="count-tag">Dado-base: '+esc(draft.testBase||'1d20')+'</span>'+(draft.bodyStressEnabled?'<span class="count-tag is-live">Estresse ativo</span>':'')+(draft.modules?.companions?.enabled?'<span class="count-tag is-live">Pets ativo</span>':'')+'</div>'+
+      '<div class="sb-canvas-grid">'+identityHtml+fieldsHtml+skillsHtml+rollsHtml+abilitiesHtml+'</div></section>';
   }
 
   function renderInspector(){
     const item=currentItem();
-    const groupNames=[...new Set(draft.fields.map(f=>f.group?.trim()||'Geral').concat(['Atributos','Recursos','Combate','Notas','Equipamento']))];
+    const groupNames=[...new Set(draft.fields.map(f=>f.group?.trim()||'Geral').concat(['Identidade','Atributos','Recursos','Combate','Notas','Equipamento']))];
     const numFields=draft.fields.filter(f=>f.type==='number');
     let body='';
-    if(!item||selected.kind==='model'){
+    if(selected.kind==='identity'){
+      const idCfg=normalizeIdentityConfig(draft.identity);
+      body='<div class="sb-inspector-head"><h3>🪪 Cabeçalho & Identidade</h3><button type="button" class="btn small ghost" data-sb-select="model:">⚙ Regras</button></div><div class="sb-form">'+
+        '<label>Rótulo do nome<input type="text" data-sb-identity="nameLabel" value="'+esc(idCfg.nameLabel)+'" maxlength="40" placeholder="Ex.: Nome, Codinome, Personagem"></label>'+
+        '<label class="check"><input type="checkbox" data-sb-identity-check="showConcept" '+(idCfg.showConcept?'checked':'')+'> Exibir subtítulo (Conceito / Classe)</label>'+
+        (idCfg.showConcept?'<label>Rótulo do subtítulo<input type="text" data-sb-identity="conceptLabel" value="'+esc(idCfg.conceptLabel)+'" maxlength="40" placeholder="Ex.: Classe, Arquétipo, Clã, Ocupação"></label>':'')+
+        '<label class="check"><input type="checkbox" data-sb-identity-check="showPortrait" '+(idCfg.showPortrait?'checked':'')+'> Exibir retrato na ficha (suporta múltiplos retratos)</label>'+
+        '<p class="muted">Dica: para colocar <strong>Idade</strong>, <strong>Linhagem</strong> ou <strong>Facção</strong> no cabeçalho ao lado do retrato, crie um campo de Texto, Número ou Lista e marque <strong>"Exibir no cabeçalho"</strong>.</p>'+
+        '</div>';
+    }else if(!item||selected.kind==='model'){
+      const mods=normalizeModuleConfig(draft.modules);
+      const moduleRows=Object.entries(mods).map(([key,cfg])=>
+        '<div class="sb-module-row"><label class="check"><input type="checkbox" data-sb-mod-check="'+key+'" '+(cfg.enabled?'checked':'')+'><span>'+esc(cfg.label)+'</span></label>'+
+        (cfg.enabled?'<input type="text" data-sb-mod-label="'+key+'" value="'+esc(cfg.label)+'" maxlength="40" aria-label="Nome do módulo '+esc(key)+'">':'')+'</div>'
+      ).join('');
       body='<div class="sb-inspector-head"><h3>⚙ Regras do modelo</h3></div><div class="sb-form">'+
-        (mode!=='campaign'?'<label>Nome do modelo<input type="text" data-sb-model="name" value="'+esc(draft.name)+'" maxlength="80" placeholder="Ex.: Investigador, Monstro, Nave"></label><label>Descrição<textarea data-sb-model="description" rows="2" maxlength="500" placeholder="Para que serve este modelo?">'+esc(draft.description)+'</textarea></label>':'<p class="muted">Este é o <strong>modelo padrão da campanha</strong>. Campos novos chegam automaticamente às fichas existentes sem apagar dados preenchidos.</p>')+
+        (mode!=='campaign'?'<label>Nome do modelo<input type="text" data-sb-model="name" value="'+esc(draft.name)+'" maxlength="80" placeholder="Ex.: Investigador, Monstro, Nave"></label><label>Descrição<textarea data-sb-model="description" rows="2" maxlength="500" placeholder="Para que serve este modelo?">'+esc(draft.description)+'</textarea></label>':'<p class="muted">Este é o <strong>modelo padrão da campanha</strong>. Ao salvar, você poderá escolher se deseja sincronizar as fichas já criadas ou manter campos antigos nelas.</p>')+
         '<label>Dado-base dos testes<input type="text" data-sb-model="testBase" value="'+esc(draft.testBase||'1d20')+'" list="sb-dice-presets" placeholder="Ex.: 1d20, 2d6, 1d100"><datalist id="sb-dice-presets">'+testBasePresets.map(d=>'<option value="'+d+'">').join('')+'</datalist></label>'+
         '<div class="sb-preset-pills">'+testBasePresets.slice(0,5).map(d=>'<button type="button" class="btn small '+(draft.testBase===d?'primary':'ghost')+'" data-sb-set-base="'+d+'">'+d+'</button>').join('')+'</div>'+
         '<label>Layout inicial do Mosaico<select data-sb-model="mosaicPreset">'+Object.values(bentoPresets).map(p=>'<option value="'+esc(p.id)+'" '+((draft.mosaicPreset||'tactical')===p.id?'selected':'')+'>'+esc(p.label)+'</option>').join('')+'</select><small class="muted">Ponto de partida das fichas novas; cada jogador continua livre para personalizar.</small></label>'+
         '<label class="check"><input type="checkbox" data-sb-model-check="bodyStressEnabled" '+(draft.bodyStressEnabled?'checked':'')+'> Ativar estresse corporal por padrão</label>'+
+        '<fieldset class="sb-modules-box"><legend>Módulos da ficha</legend>'+moduleRows+'</fieldset>'+
         (mode!=='campaign'?'<label class="check"><input type="checkbox" data-sb-model-check="shared" '+(draft.shared?'checked':'')+'> Disponível para jogadores criarem fichas</label>':'')+
         (mode==='template'?'<div class="sb-inspector-actions"><button type="button" class="btn small" data-sb-promote>Definir como padrão da campanha</button><button type="button" class="btn small ghost danger" data-sb-delete-template>Excluir modelo</button></div>':'')+
         '</div>';
     }else if(selected.kind==='field'){
-      const isCounter=item.type==='counter';
+      const isCounter=item.type==='counter',isTrack=item.type==='track',isSelect=item.type==='select';
       const [cNow,cMax]=isCounter?String(item.initial||'10/10').split('/'):['',''];
+      const trackVal=isTrack?parseTrackValue(item.initial,5):{value:0,max:5};
+      const canHeader=['text','number','select','check'].includes(item.type);
       body='<div class="sb-inspector-head"><h3>Editar campo</h3><button type="button" class="btn small ghost" data-sb-select="model:">⚙ Regras</button></div><div class="sb-form">'+
         '<label>Nome do campo<input type="text" data-sb-prop="label" value="'+esc(item.label)+'" maxlength="80"></label>'+
         '<label>Seção / Grupo<input type="text" data-sb-prop="group" value="'+esc(item.group||'Geral')+'" list="sb-group-list" maxlength="80"><datalist id="sb-group-list">'+groupNames.map(g=>'<option value="'+esc(g)+'">').join('')+'</datalist></label>'+
         '<label>Tipo<select data-sb-prop="type">'+Object.entries(fieldTypeLabels).map(([t,l])=>'<option value="'+t+'" '+(item.type===t?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+
+        (canHeader?'<label class="check"><input type="checkbox" data-sb-prop-check="inHeader" '+(item.inHeader?'checked':'')+'> Exibir no cabeçalho da ficha</label>':'')+
         (isCounter
           ?'<div class="form-grid"><label>Inicial<input type="number" data-sb-counter="now" value="'+esc(cNow||'10')+'" min="0" max="1000000"></label><label>Máximo<input type="number" data-sb-counter="max" value="'+esc(cMax||'10')+'" min="0" max="1000000"></label></div>'+
            '<label class="sb-color-row"><span>Cor da barra</span><input type="color" data-sb-resource-color value="'+esc(draft.resourceColors[item.id]||defaultResourceColor)+'"></label>'
+          :isTrack
+            ?'<div class="form-grid"><label>Marcadas<input type="number" data-sb-track="now" value="'+trackVal.value+'" min="0" max="20"></label><label>Total de caixas<input type="number" data-sb-track="max" value="'+trackVal.max+'" min="1" max="20"></label></div>'+
+             '<label>Estilo visual<select data-sb-prop="trackStyle">'+Object.entries(trackStyles).map(([k,v])=>'<option value="'+k+'" '+((item.trackStyle||'dots')===k?'selected':'')+'>'+esc(v.on+' '+v.off+' '+v.label)+'</option>').join('')+'</select></label>'
+          :isSelect
+            ?'<label>Opções (uma por linha)<textarea data-sb-select-options rows="4" placeholder="Ex.:\nHumano\nElfo\nAnão">'+esc((item.options||[]).join('\n'))+'</textarea></label>'+
+             '<label>Opção inicial<select data-sb-prop="initial"><option value="">Nenhuma</option>'+(item.options||[]).map(o=>'<option value="'+esc(o)+'" '+(item.initial===o?'selected':'')+'>'+esc(o)+'</option>').join('')+'</select></label>'
           :item.type==='number'
             ?'<label>Valor inicial<input type="number" data-sb-prop="initial" value="'+esc(item.initial||'0')+'" step="1"></label>'
             :item.type==='check'?'<p class="muted">Começa desmarcado nas novas fichas.</p>'
@@ -286,26 +340,45 @@ export function createSheetBuilder({action,esc,report,onClose,onImport}){
     const emptyField=draft.fields.find(f=>!String(f.label||'').trim());
     if(emptyField){selected={kind:'field',id:emptyField.id};redraw();report('Informe um nome para todos os campos antes de salvar.');return;}
     const normalizedFields=draft.fields.map(f=>{
-      if(f.type!=='counter')return f;
-      const [rawNow,rawMax]=String(f.initial||'10/10').split('/');
-      const max=Math.max(0,Math.min(1000000,Math.trunc(Number(rawMax)||0)));
-      const now=Math.max(0,Math.min(max,Math.trunc(Number(rawNow)||0)));
-      return {...f,initial:now+'/'+max};
+      if(f.type==='counter'){
+        const [rawNow,rawMax]=String(f.initial||'10/10').split('/');
+        const max=Math.max(0,Math.min(1000000,Math.trunc(Number(rawMax)||0)));
+        const now=Math.max(0,Math.min(max,Math.trunc(Number(rawNow)||0)));
+        return {...f,initial:now+'/'+max};
+      }
+      if(f.type==='track'){
+        const parsed=parseTrackValue(f.initial,5);
+        return {...f,initial:parsed.value+'/'+parsed.max,trackStyle:f.trackStyle||'dots'};
+      }
+      if(f.type==='select'){
+        const options=[...new Set((Array.isArray(f.options)?f.options:[]).map(v=>String(v||'').trim()).filter(Boolean))].slice(0,30);
+        return {...f,options:options.length?options:['Opção 1'],initial:options.includes(f.initial)?f.initial:''};
+      }
+      return f;
     });
     draft.fields=normalizedFields;
     const numIds=new Set(normalizedFields.filter(f=>f.type==='number').map(f=>f.id));
     const cleanSkills=draft.skills.map(s=>s.attribute&&!numIds.has(s.attribute)?{...s,attribute:''}:s);
     const cleanMasteries=(draft.masteries||[]).filter(m=>numIds.has(m.attributeId));
-    const starter={skills:cleanSkills,abilities:draft.abilities,rollButtons:draft.rollButtons,masteries:cleanMasteries,testBase:draft.testBase||'1d20',mosaicPreset:draft.mosaicPreset||'tactical',resourceColors:draft.resourceColors,bodyStressEnabled:Boolean(draft.bodyStressEnabled)};
+    const starter={skills:cleanSkills,abilities:draft.abilities,rollButtons:draft.rollButtons,masteries:cleanMasteries,testBase:draft.testBase||'1d20',mosaicPreset:draft.mosaicPreset||'tactical',resourceColors:draft.resourceColors,bodyStressEnabled:Boolean(draft.bodyStressEnabled),identity:normalizeIdentityConfig(draft.identity),modules:normalizeModuleConfig(draft.modules)};
     if(mode==='campaign'||promoteToCampaign){
-      const row=await action('schema',{fields:normalizedFields,expectedVersion:lastState.sheetModelVersion||0,starter});
+      let syncExisting=false;
+      const existingCount=(lastState.characters||[]).length;
+      if(existingCount>0&&typeof confirmSync==='function'){
+        const nextIds=new Set(normalizedFields.map(f=>f.id));
+        const removedNames=(lastState.fields||[]).filter(f=>!nextIds.has(f.id)).map(f=>f.label);
+        const choice=await confirmSync({characterCount:existingCount,removedNames});
+        if(!choice)return;
+        syncExisting=choice==='sync';
+      }
+      const row=await action('schema',{fields:normalizedFields,expectedVersion:lastState.sheetModelVersion||0,starter,syncExisting});
       if(row?.state)lastState=row.state;
       dirty=false;
-      if(promoteToCampaign){mode='campaign';templateId='';templateVersion=0;report('Modelo definido como padrão da campanha.');}
-      else report('Modelo padrão da campanha salvo.');
+      if(promoteToCampaign){mode='campaign';templateId='';templateVersion=0;report(syncExisting?'Modelo definido como padrão e sincronizado com as fichas.':'Modelo definido como padrão da campanha.');}
+      else report(syncExisting?'Modelo padrão salvo e sincronizado com as fichas existentes.':'Modelo padrão da campanha salvo.');
       return;
     }
-    const payload={name:draft.name.trim()||'Modelo sem nome',description:draft.description||'',fields:normalizedFields,skills:cleanSkills,abilities:draft.abilities,rollButtons:draft.rollButtons,masteries:cleanMasteries,testBase:draft.testBase||'1d20',mosaicPreset:draft.mosaicPreset||'tactical',resourceColors:draft.resourceColors,bodyStressEnabled:Boolean(draft.bodyStressEnabled)};
+    const payload={name:draft.name.trim()||'Modelo sem nome',description:draft.description||'',fields:normalizedFields,skills:cleanSkills,abilities:draft.abilities,rollButtons:draft.rollButtons,masteries:cleanMasteries,testBase:draft.testBase||'1d20',mosaicPreset:draft.mosaicPreset||'tactical',resourceColors:draft.resourceColors,bodyStressEnabled:Boolean(draft.bodyStressEnabled),identity:normalizeIdentityConfig(draft.identity),modules:normalizeModuleConfig(draft.modules)};
     if(mode==='new-template'){
       const row=await action('sheetTemplateSave',{template:payload,shared:Boolean(draft.shared)});
       if(row?.state){
@@ -355,7 +428,14 @@ export function createSheetBuilder({action,esc,report,onClose,onImport}){
       const addField=t.closest('[data-sb-add-field]');
       if(addField){
         const type=addField.dataset.sbAddField;
-        const field={id:uid('f'),type,label:type==='number'?'Novo atributo':type==='counter'?'Novo recurso':type==='check'?'Nova marcação':'Novo campo',group:type==='number'?'Atributos':type==='counter'?'Recursos':'Geral',initial:type==='number'?'0':type==='counter'?'10/10':type==='check'?'false':''};
+        const field={
+          id:uid('f'),type,
+          label:type==='number'?'Novo atributo':type==='counter'?'Novo recurso':type==='track'?'Nova trilha':type==='select'?'Nova lista':type==='check'?'Nova marcação':'Novo campo',
+          group:type==='number'?'Atributos':type==='counter'||type==='track'?'Recursos':'Geral',
+          initial:type==='number'?'0':type==='counter'?'10/10':type==='track'?'0/5':type==='check'?'false':'',
+          ...(type==='track'?{trackStyle:'dots'}:{}),
+          ...(type==='select'?{options:['Opção 1','Opção 2']}:{})
+        };
         draft.fields.push(field);
         if(type==='counter')draft.resourceColors[field.id]=defaultResourceColor;
         selected={kind:'field',id:field.id};previewMode=false;dirty=true;redraw();return;
@@ -440,20 +520,26 @@ export function createSheetBuilder({action,esc,report,onClose,onImport}){
       const syncStage=()=>{const stage=el.querySelector('.sb-stage');if(stage)stage.outerHTML=renderStage();};
       if(t.dataset.sbModel){draft[t.dataset.sbModel]=t.value;dirty=true;syncStage();return;}
       if(t.dataset.sbModelCheck){draft[t.dataset.sbModelCheck]=t.checked;dirty=true;redraw();return;}
+      if(t.dataset.sbIdentity){draft.identity=normalizeIdentityConfig({...draft.identity,[t.dataset.sbIdentity]:t.value});dirty=true;syncStage();return;}
+      if(t.dataset.sbIdentityCheck){draft.identity=normalizeIdentityConfig({...draft.identity,[t.dataset.sbIdentityCheck]:t.checked});dirty=true;redraw();return;}
+      if(t.dataset.sbModCheck){const k=t.dataset.sbModCheck;draft.modules=normalizeModuleConfig({...draft.modules,[k]:{...(draft.modules?.[k]||{}),enabled:t.checked}});dirty=true;redraw();return;}
+      if(t.dataset.sbModLabel){const k=t.dataset.sbModLabel;draft.modules=normalizeModuleConfig({...draft.modules,[k]:{...(draft.modules?.[k]||{}),label:t.value}});dirty=true;syncStage();return;}
       const item=currentItem();
       if(!item)return;
       if(t.dataset.sbProp){
         const prop=t.dataset.sbProp;
         item[prop]=prop==='bonus'?Number(t.value)||0:t.value;
         if(prop==='type'){
-          if(t.value==='counter'){item.initial='10/10';draft.resourceColors[item.id]||=defaultResourceColor;}
-          else if(t.value==='number')item.initial='0';
-          else if(t.value==='check')item.initial='false';
-          else item.initial='';
+          if(t.value==='counter'){item.initial='10/10';draft.resourceColors[item.id]||=defaultResourceColor;delete item.options;delete item.trackStyle;delete item.inHeader;}
+          else if(t.value==='track'){item.initial='0/5';item.trackStyle='dots';delete item.options;delete item.inHeader;}
+          else if(t.value==='select'){item.options=item.options?.length?item.options:['Opção 1','Opção 2'];item.initial='';delete item.trackStyle;}
+          else if(t.value==='number'){item.initial='0';delete item.options;delete item.trackStyle;}
+          else if(t.value==='check'){item.initial='false';delete item.options;delete item.trackStyle;}
+          else{item.initial='';delete item.options;delete item.trackStyle;if(t.value==='long')delete item.inHeader;}
           dirty=true;redraw();return;
         }
         dirty=true;
-        if(prop==='attribute')redraw();
+        if(prop==='attribute'||prop==='trackStyle')redraw();
         else{
           syncStage();
           if(selected.kind==='roll'&&prop==='formula'){
@@ -474,6 +560,17 @@ export function createSheetBuilder({action,esc,report,onClose,onImport}){
         item.initial=(nextNow||'0')+'/'+(nextMax||'0');
         dirty=true;syncStage();return;
       }
+      if(t.dataset.sbTrack){
+        const parsed=parseTrackValue(item.initial,5);
+        const nextMax=t.dataset.sbTrack==='max'?Math.max(1,Math.min(20,Math.trunc(Number(t.value)||1))):parsed.max;
+        const nextNow=t.dataset.sbTrack==='now'?Math.max(0,Math.min(nextMax,Math.trunc(Number(t.value)||0))):Math.min(parsed.value,nextMax);
+        item.initial=nextNow+'/'+nextMax;
+        dirty=true;syncStage();return;
+      }
+      if(t.hasAttribute('data-sb-select-options')){
+        item.options=t.value.split(/\r?\n/).map(v=>v.trim().slice(0,60)).filter(Boolean).slice(0,30);
+        dirty=true;syncStage();return;
+      }
       if(t.hasAttribute('data-sb-resource-color')){
         draft.resourceColors[item.id]=t.value;dirty=true;syncStage();
       }
@@ -481,7 +578,7 @@ export function createSheetBuilder({action,esc,report,onClose,onImport}){
 
     el.addEventListener('change',event=>{
       const t=event.target;
-      if(t.dataset.sbModel||t.dataset.sbProp||t.dataset.sbCounter)redraw();
+      if(t.dataset.sbModel||t.dataset.sbProp||t.dataset.sbCounter||t.dataset.sbTrack||t.dataset.sbIdentity||t.dataset.sbModLabel||t.hasAttribute('data-sb-select-options'))redraw();
     });
 
     // Drag & Drop for fields, sections, skills, rolls and abilities

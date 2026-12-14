@@ -16,6 +16,90 @@ export const minimalStarterFields = [
   {id:'m-notes', group:'Notas', label:'Anotações', type:'long', initial:''}
 ];
 
+export const narrativeStarterFields = [
+  {id:'m-attr', group:'Atributos', label:'Atributo', type:'number', initial:'0'},
+  {id:'m-notes', group:'Notas', label:'Anotações', type:'long', initial:''}
+];
+
+export const validFieldTypes = new Set(['text','number','counter','long','check','select','track']);
+export const trackStyles = {
+  dots:{label:'Bolinhas',on:'●',off:'○'},
+  squares:{label:'Caixas',on:'■',off:'□'},
+  hearts:{label:'Corações',on:'♥',off:'♡'},
+  shields:{label:'Escudos',on:'◆',off:'◇'}
+};
+export const defaultIdentityConfig = {nameLabel:'Nome',conceptLabel:'Conceito',showConcept:true,showPortrait:true};
+export const defaultModuleConfig = {
+  skills:{enabled:true,label:'Perícias'},
+  abilities:{enabled:true,label:'Habilidades'},
+  rolls:{enabled:true,label:'Rolagens rápidas'},
+  dice:{enabled:true,label:'Dados livres'},
+  companions:{enabled:false,label:'Companheiros / Pets'}
+};
+
+export function normalizeIdentityConfig(value) {
+  const src=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+  const clean=(v,fallback)=>typeof v==='string'&&v.trim()?v.trim().slice(0,40):fallback;
+  return {
+    nameLabel:clean(src.nameLabel,defaultIdentityConfig.nameLabel),
+    conceptLabel:clean(src.conceptLabel,defaultIdentityConfig.conceptLabel),
+    showConcept:src.showConcept!==false,
+    showPortrait:src.showPortrait!==false
+  };
+}
+
+export function normalizeModuleConfig(value) {
+  const src=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+  const out={};
+  for (const [key,def] of Object.entries(defaultModuleConfig)) {
+    const entry=src[key]&&typeof src[key]==='object'?src[key]:{};
+    const label=typeof entry.label==='string'&&entry.label.trim()?entry.label.trim().slice(0,40):def.label;
+    out[key]={enabled:typeof entry.enabled==='boolean'?entry.enabled:def.enabled,label};
+  }
+  return out;
+}
+
+export function characterIdentityConfig(state) {
+  return normalizeIdentityConfig(state?.sheetStarter?.identity);
+}
+
+export function characterModuleConfig(state) {
+  return normalizeModuleConfig(state?.sheetStarter?.modules);
+}
+
+export function parseTrackValue(raw,fallbackMax=5) {
+  const match=/^(\d+)\s*\/\s*(\d+)$/.exec(String(raw??'').trim());
+  if (!match) {
+    const max=Math.max(1,Math.min(20,Math.trunc(Number(fallbackMax)||5)));
+    return {value:0,max};
+  }
+  const max=Math.max(1,Math.min(20,Number(match[2])));
+  const value=Math.max(0,Math.min(max,Number(match[1])));
+  return {value,max};
+}
+
+export function characterPortraits(character) {
+  if (!character) return [];
+  const list=[];
+  if (character.portrait?.id) list.push({...character.portrait,label:character.portraitLabel||'Principal',isMain:true});
+  for (const item of Array.isArray(character.portraits)?character.portraits:[]) {
+    if (item?.id&&!list.some(existing=>existing.id===item.id)) list.push({...item,label:item.label||'Retrato',isMain:false});
+  }
+  return list;
+}
+
+export function activeCharacterPortrait(state,character) {
+  if (!character) return null;
+  const injured=injuredPortrait(state,character);
+  if (injured) return injured;
+  const all=characterPortraits(character);
+  if (character.activePortraitId) {
+    const chosen=all.find(item=>item.id===character.activePortraitId);
+    if (chosen) return chosen;
+  }
+  return character.portrait||all[0]||null;
+}
+
 export const sheetPresets=[{
   id:'herdeiros-destino',name:'Os Herdeiros do Destino',
   description:'Poder, Astúcia e Essência; testes de 2d6 + atributo; maestria por sessão; história e anotações.',

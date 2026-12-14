@@ -72,8 +72,8 @@ test('celular entrega mensagens consultáveis e categorias próprias conservam o
  const s=seed(),phone=prepare(s,{kind:'phone',origin:'Arquivo 7',content:'Ana\nAbra <o cofre>\n\nRui\nCheguei.'});
  grant(s,phone);
  const e=inventoryView(s,alice)[0],html=itemDetails(e,{state:{journal:[]},characterId:'a'},ui);
- assert.match(html,/reading-phone/);assert.match(html,/<summary>Ana<\/summary>/);assert.match(html,/Abra &lt;o cofre&gt;/);
- assert.match(html,/<summary>Rui<\/summary>/);assert.doesNotMatch(html,/SEGREDO ITEM/);
+ assert.match(html,/reading-phone/);assert.match(html,/<strong>Ana<\/strong>/);assert.match(html,/Abra &lt;o cofre&gt;/);
+ assert.match(html,/<strong>Rui<\/strong>/);assert.doesNotMatch(html,/SEGREDO ITEM/);
  assert.deepEqual(inventoryView(s,bob),[]);
  const custom=prepare(s,{kind:'custom',categoryName:'Fita cassete',content:'Transcrição'});
  assert.match(itemDetails(custom,{state:{journal:[]},master:true},ui),/Transcrição/);
@@ -143,4 +143,60 @@ test('mochila espacial valida tamanho, rotação, colisão, sobras e opção sem
  assert.ok(bagHtml.includes('data-bag-grid'));
  assert.ok(bagHtml.includes('Sem limite'));
  assert.ok(bagHtml.includes('Auto-organizar'));
+});
+
+test('celular imersivo protege PIN no servidor, desbloqueia permanentemente, envia mensagem ao vivo e usa relógio global',()=>{
+ const state=seed();
+ state.worldClock={time:'14:30',day:'Dia 2'};
+ mutateInventory(state,'itemSave',{
+  name:'Celular da Vítima',kind:'phone',origin:'Marina',
+  phone:{
+   theme:'cracked',useWorldClock:true,carrier:'Sem serviço',battery:9,locked:true,passcode:'0419',passcodeHint:'Aniversário',
+   notifications:[{app:'Mensagens',title:'Desconhecido',text:'Não abra a porta.',time:'14:25'}],
+   threads:[{contact:'Elena',subtitle:'Visto hoje',unread:1,messages:[{from:'them',text:'Segredo escondido',time:'14:10'}]}],
+   calls:[{contact:'Desconhecido',type:'missed',time:'14:20',voicemail:'Correio secreto'}],
+   notes:[{title:'Senhas',body:'Cofre 9912',date:'Dia 1'}]
+  }
+ },master);
+ const catalog=state.inventory[0];
+ mutateInventory(state,'itemGrant',{id:catalog.id,version:catalog.version,characterId:'a',quantity:1},master);
+ const copy=state.inventory.find(e=>e.characterId==='a');
+
+ // Enquanto bloqueado, jogador não recebe passcode nem conteúdo interno!
+ const lockedView=inventoryView(state,alice)[0];
+ assert.equal(lockedView.phone.locked,true);
+ assert.equal(lockedView.phone.passcode,undefined);
+ assert.equal(lockedView.phone.hasPasscode,true);
+ assert.equal(lockedView.phone.threads.length,0);
+ assert.equal(lockedView.phone.calls.length,0);
+ assert.equal(lockedView.phone.notes.length,0);
+ assert.ok(!JSON.stringify(lockedView).includes('0419'));
+ assert.ok(!JSON.stringify(lockedView).includes('Segredo escondido'));
+
+ // PIN incorreto falha; PIN correto desbloqueia permanentemente
+ assert.throws(()=>mutateInventory(state,'phoneUnlock',{id:copy.id,version:copy.version,code:'0000'},alice),/Senha incorreta/);
+ assert.throws(()=>mutateInventory(state,'phoneUnlock',{id:copy.id,version:copy.version,code:'0419'},bob),/próprio|seu inventário/);
+ mutateInventory(state,'phoneUnlock',{id:copy.id,version:copy.version,code:'0419'},alice);
+ const unlockedView=inventoryView(state,alice)[0];
+ assert.equal(unlockedView.phone.locked,false);
+ assert.equal(unlockedView.phone.passcode,undefined);
+ assert.equal(unlockedView.phone.threads[0].messages[0].text,'Segredo escondido');
+
+ // Mestre envia mensagem ao vivo usando horário global da campanha automaticamente
+ const latestCopy=state.inventory.find(e=>e.id===copy.id);
+ mutateInventory(state,'phoneLiveMessage',{id:latestCopy.id,version:latestCopy.version,contact:'Chefe',text:'Venha ao escritório agora.'},master);
+ const afterLive=inventoryView(state,alice)[0];
+ assert.equal(afterLive.phone.threads[0].contact,'Chefe');
+ assert.equal(afterLive.phone.threads[0].messages[0].time,'14:30');
+ assert.equal(state.phoneAlerts.length,1);
+ assert.equal(state.phoneAlerts[0].characterId,'a');
+ assert.equal(state.phoneAlerts[0].time,'14:30');
+
+ // Renderização imersiva exibe chassi, horário global, apps e correio de voz
+ const html=itemDetails(afterLive,{master:false,characterId:'a',state},ui);
+ assert.ok(html.includes('phone-chassis phone-theme-cracked'));
+ assert.ok(html.includes('14:30'));
+ assert.ok(html.includes('Chefe'));
+ assert.ok(html.includes('Correio secreto'));
+ assert.ok(html.includes('Cofre 9912'));
 });

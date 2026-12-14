@@ -310,8 +310,14 @@ export function conditionSummary(token){
   return [...timed,...(token.statuses||[])].join(' · ');
 }
 
+export function tokenSizeValue(value,fallback=1){
+  const n=Number(value);
+  if(!Number.isFinite(n))return fallback;
+  return Math.max(0.25,Math.min(8,Math.round(n*4)/4));
+}
+
 export function normalizeToken(token,grid) {
-  const size=integer(token.size,1,4,1);
+  const size=tokenSizeValue(token.size,1);
   const patrol=token.patrol;
   const minPoints=patrol?.mode==='idle'?1:2;
   const validRoute=patrol&&['return','loop','pass','wander','idle'].includes(patrol.mode)&&Number.isFinite(patrol.speed)&&patrol.speed>=.25&&patrol.speed<=4&&Number.isFinite(patrol.started)&&Number.isFinite(patrol.offset)&&Array.isArray(patrol.points)&&patrol.points.length>=minPoints&&patrol.points.length<=48&&patrol.points.every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y));
@@ -641,7 +647,7 @@ function changeToken(state,table,action,data,master) {
   if(data.icon!==undefined&&!tokenIconIds.has(data.icon))fail(400,'Símbolo de token inválido.');
   if (action==='tokenAdd') {
     if (state.tokens.length>=100) fail(409,'Limite de tokens atingido.');
-    const size=data.size===undefined ? 1 : requireRange(data.size,1,4,'Tamanho',true);
+    const size=data.size===undefined ? 1 : Math.round(requireRange(data.size,0.25,8,'Tamanho')*4)/4;
     const x=data.x===undefined ? Math.min(5,table.grid.columns-size) : requireRange(data.x,0,table.grid.columns-size,'Posição X');
     const y=data.y===undefined ? Math.min(4,table.grid.rows-size) : requireRange(data.y,0,table.grid.rows-size,'Posição Y');
     if (data.color!==undefined && !palette.has(data.color)) fail(400,'Cor de token inválida.');
@@ -810,7 +816,7 @@ function changeToken(state,table,action,data,master) {
       if(token.portraits.length)token.portrait=token.portraits[0];else delete token.portraits;
     }
   }
-  if (data.size!==undefined) token.size=requireRange(data.size,1,4,'Tamanho',true);
+  if (data.size!==undefined) token.size=Math.round(requireRange(data.size,0.25,8,'Tamanho')*4)/4;
   if (data.color!==undefined) {
     if (!palette.has(data.color)) fail(400,'Cor de token inválida.');
     token.color=data.color;
