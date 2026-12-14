@@ -38,8 +38,27 @@ function publicPhoneItem(e){
  return {...e,phone:{...safe,hasPasscode:Boolean(passcode)}};
 }
 export function inventoryView(state,access){if(access.master)return structuredClone(state.inventory||[]).map(e=>({...e,equipped:canEquipKind(e.kind)&&!!e.equipped,...chargeFields(e)}));const readable=new Set(journalView(state,access).map(e=>e.id));return (state.inventory||[]).filter(e=>owned(state,e,access)).map(e=>{const {gmNotes,sourceId,...safe}=e;return publicPhoneItem({...safe,equipped:canEquipKind(e.kind)&&!!e.equipped,...chargeFields(e),journalId:readable.has(e.journalId)?e.journalId:''});});}
-const actions=new Set(['itemSave','itemGrant','itemDelete','itemManage','itemUse','itemTrack','phoneUnlock','phoneLiveMessage','itemLayout','bagGridConfig']);
+const actions=new Set(['itemSave','itemGrant','itemDelete','itemManage','itemUse','itemTrack','phoneUnlock','phoneLiveMessage','phonePlayerMessage','phonePhotoAdd','phonePhotoDelete','phoneNoteSave','phoneNoteDelete','phoneCallStart','phoneCallRespond','itemLayout','bagGridConfig']);
 const numeric=(value,label,max,integer=false)=>{const n=Number(value);if(!Number.isFinite(n)||n<0||n>max||integer&&!Number.isInteger(n))fail(400,label+' inválido.');return n;};
+function legacyThreads(content=''){
+ const chats=new Map();
+ for(const block of String(content||'').split(/\r?\n\s*\r?\n/).filter(Boolean)){
+  const [first,...lines]=block.split(/\r?\n/),contact=lines.length?clean(first,60):'Mensagens';
+  if(!chats.has(contact))chats.set(contact,{id:crypto.randomUUID(),contact,subtitle:'',unread:0,messages:[]});
+  const thread=chats.get(contact);
+  for(const line of lines.length?lines:[first]){
+   const out=line.startsWith('>'),raw=(out?line.slice(1):line).trim();
+   const photo=/^\[foto:(.+)\]$/.exec(raw);
+   const deleted=raw==='[apagada]';
+   if(raw)thread.messages.push({from:out?'me':'them',text:deleted||photo?'':clean(raw,1000),time:'',...(deleted?{deleted:true}:{}),...(photo?{photo:clean(photo[1],255)}:{})});
+  }
+ }
+ return [...chats.values()].slice(0,20);
+}
+function phoneBase(old){
+ if(old?.phone)return structuredClone(old.phone);
+ return normalizePhone({theme:'dark',useWorldClock:true,carrier:'4G',battery:84,locked:false,threads:legacyThreads(old?.content||''),calls:[],notes:[],notifications:[]});
+}
 function normalizePhone(raw,oldPhone){
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return oldPhone;
  const theme=['dark','light','cracked','retro'].includes(raw.theme)?raw.theme:'dark';
@@ -84,11 +103,12 @@ function normalizeItemTrack(raw){
  const style=['dots','squares','hearts','shields'].includes(raw.style)?raw.style:'dots';
  return {label,value,max,style};
 }
+const playerPhoneActions=new Set(['phoneUnlock','phonePlayerMessage','phonePhotoAdd','phonePhotoDelete','phoneNoteSave','phoneNoteDelete','phoneCallStart','phoneCallRespond']);
 export function mutateInventory(state,action,data={},access={}){
  if(!actions.has(action))return false;
  const entries=state.inventory||[],old=entries.find(e=>e.id===data.id);
- if(!['itemManage','itemDelete','itemUse','itemTrack','phoneUnlock','itemLayout'].includes(action)&&!access.master)fail(403,'Somente o mestre prepara, entrega e remove itens.');
- if(['itemManage','itemDelete','itemUse','itemTrack','phoneUnlock'].includes(action)&&!access.master&&(!old||!owned(state,old,access)))fail(403,'Você pode gerenciar apenas seu inventário.');
+ if(!['itemManage','itemDelete','itemUse','itemTrack','itemLayout'].includes(action)&&!playerPhoneActions.has(action)&&!access.master)fail(403,'Somente o mestre prepara, entrega e remove itens.');
+ if((['itemManage','itemDelete','itemUse','itemTrack'].includes(action)||playerPhoneActions.has(action))&&!access.master&&(!old||!owned(state,old,access)))fail(403,'Você pode gerenciar apenas seu inventário.');
  if(action==='bagGridConfig'){
   const config=validateBagConfig(data.bagGrid);
   if(!config)fail(400,'Configuração de mochila inválida.');
@@ -143,8 +163,38 @@ export function mutateInventory(state,action,data={},access={}){
   }
   commitInventory(state,nextEntries);return true;
  }
+ if(action==='phoneCallRespond'){
+  const calls=Array.isArray(state.activePhoneCalls)?[...state.activePhoneCalls]:[];
+  const call=calls.find(c=>c.id===data.callId);
+  if(!call)fail(404,'Chamada indisponível ou já encerrada.');
+  const targetItem=entries.find(e=>e.id===call.itemId);
+  if(!access.master&&(!targetItem||!owned(state,targetItem,access)))fail(403,'Você só pode encerrar suas próprias chamadas.');
+  const decision=data.decision;
+  if(!['answer','decline','end'].includes(decision))fail(400,'Ação de chamada inválida.');
+  if(['answer','decline'].includes(decision)&&!access.master)fail(403,'Somente o mestre pode atender ou recusar chamadas.');
+  const now=Date.now();
+  if(decision==='answer'){
+   if(call.status!=='ringing')fail(409,'Esta chamada não está mais tocando.');
+   call.status='connected';call.answeredAt=now;
+  }else{
+   const wasConnected=call.status==='connected';
+   call.status=decision==='decline'?'declined':'ended';
+   call.endedAt=now;
+   const voicemail=decision==='decline'?clean(data.voicemail,600):'';
+   if(voicemail)call.voicemail=voicemail;
+   if(targetItem&&targetItem.kind==='phone'){
+    const base=phoneBase(targetItem);
+    const secs=wasConnected&&call.answeredAt?Math.max(1,Math.round((now-call.answeredAt)/1000)):0;
+    const duration=secs?Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0'):(decision==='decline'?'Recusada':'Não atendida');
+    base.calls=[{contact:call.contact,type:'outgoing',time:call.time||'',duration,voicemail},...(base.calls||[])].slice(0,25);
+    commitInventory(state,entries.map(e=>e===targetItem?{...e,phone:base,version:e.version+1}:e));
+   }
+  }
+  state.activePhoneCalls=calls.filter(c=>c&&(c.status==='ringing'||c.status==='connected'||now-(c.endedAt||c.startedAt)<20_000)).slice(-10);
+  return true;
+ }
  if(data.id&&!old)fail(404,'Item indisponível.');
- if(old&&old.version!==data.version)fail(409,'Este item mudou. Abra novamente antes de salvar.');
+ if(old&&action!=='phoneCallStart'&&old.version!==data.version)fail(409,'Este item mudou. Abra novamente antes de salvar.');
  let next;
  if(action==='itemSave'){
   if(data.portrait!==undefined&&data.portrait!=='')fail(400,'Envie a imagem do item pelo campo de arquivo. URLs não são aceitas.');
@@ -221,7 +271,7 @@ export function mutateInventory(state,action,data={},access={}){
   if(!contact||!text)fail(400,'Informe o remetente e o texto da mensagem.');
   const from=['them','me','system'].includes(data.from)?data.from:'them';
   const time=clean(data.time,16)||clean(state.worldClock?.time,16)||'';
-  const base=old.phone?structuredClone(old.phone):normalizePhone({theme:'dark',useWorldClock:true,carrier:'4G',battery:84,locked:false,threads:[],calls:[],notes:[],notifications:[]});
+  const base=phoneBase(old);
   const msg={from,text,time};
   const idx=base.threads.findIndex(t=>t.contact.toLowerCase()===contact.toLowerCase());
   if(idx>=0){
@@ -236,9 +286,84 @@ export function mutateInventory(state,action,data={},access={}){
    base.notifications=[{app:'Mensagens',title:contact,text:text.slice(0,140),time},...(base.notifications||[])].slice(0,6);
   }
   if(old.characterId&&from==='them'){
-   state.phoneAlerts=[...(state.phoneAlerts||[]).slice(-19),{id:crypto.randomUUID(),characterId:old.characterId,itemId:old.id,itemName:old.name,contact,text:text.slice(0,140),time,at:Date.now()}];
+   state.phoneAlerts=[...(state.phoneAlerts||[]).slice(-19),{id:crypto.randomUUID(),direction:'to-player',characterId:old.characterId,itemId:old.id,itemName:old.name,contact,text:text.slice(0,140),time,at:Date.now()}];
   }
   next=entries.map(e=>e===old?{...e,phone:base,version:e.version+1}:e);
+ }else if(action==='phonePlayerMessage'){
+  if(old?.kind!=='phone')fail(400,'Selecione um celular.');
+  if(old.phone?.locked&&!access.master)fail(403,'Desbloqueie o celular antes de enviar mensagens.');
+  const contact=clean(data.contact,60),text=clean(data.text,1000);
+  if(!contact||!text)fail(400,'Informe o contato e a mensagem.');
+  const time=clean(state.worldClock?.time,16)||clean(old.phone?.time,16)||'';
+  const base=phoneBase(old);
+  const msg={from:'me',text,time};
+  const idx=base.threads.findIndex(t=>t.contact.toLowerCase()===contact.toLowerCase());
+  if(idx>=0){
+   const [thread]=base.threads.splice(idx,1);
+   thread.messages=[...thread.messages.slice(-59),msg];
+   thread.unread=0;
+   base.threads.unshift(thread);
+  }else{
+   base.threads=[{id:crypto.randomUUID(),contact,subtitle:'',unread:0,messages:[msg]},...base.threads.slice(0,19)];
+  }
+  const senderChar=(state.characters||[]).find(c=>c.id===old.characterId);
+  state.phoneAlerts=[...(state.phoneAlerts||[]).slice(-19),{id:crypto.randomUUID(),direction:'to-gm',characterId:old.characterId||'',characterName:senderChar?.name||'Jogador',itemId:old.id,itemName:old.name,contact,text:text.slice(0,140),time,at:Date.now()}];
+  next=entries.map(e=>e===old?{...e,phone:base,version:e.version+1}:e);
+ }else if(action==='phonePhotoAdd'){
+  if(old?.kind!=='phone')fail(400,'Selecione um celular.');
+  if(old.phone?.locked&&!access.master)fail(403,'Desbloqueie o celular antes de adicionar fotos.');
+  const photo=data.photo;
+  if(!photo||typeof photo.name!=='string'||!photo.name.trim()||photo.name.length>255||typeof photo.src!=='string'||photo.src.length>150000||!/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(photo.src))fail(400,'Foto inválida.');
+  const existing=Array.isArray(old.photos)?[...old.photos]:[];
+  if(existing.length>=8)fail(409,'A galeria do celular suporta até 8 fotos.');
+  let name=clean(photo.name,120)||'foto.jpg';
+  if(existing.some(p=>p.name===name))name=name.replace(/(\.[^.]+)?$/,'-'+(existing.length+1)+'$1');
+  const caption=clean(photo.caption,120);
+  existing.push({name,src:photo.src,...(caption?{caption}:{})});
+  next=entries.map(e=>e===old?{...e,photos:existing,version:e.version+1}:e);
+ }else if(action==='phonePhotoDelete'){
+  if(old?.kind!=='phone')fail(400,'Selecione um celular.');
+  if(old.phone?.locked&&!access.master)fail(403,'Desbloqueie o celular antes de remover fotos.');
+  const name=clean(data.name,255);
+  const existing=Array.isArray(old.photos)?old.photos:[];
+  if(!existing.some(p=>p.name===name))fail(404,'Foto indisponível.');
+  next=entries.map(e=>e===old?{...e,photos:existing.filter(p=>p.name!==name),version:e.version+1}:e);
+ }else if(action==='phoneNoteSave'){
+  if(old?.kind!=='phone')fail(400,'Selecione um celular.');
+  if(old.phone?.locked&&!access.master)fail(403,'Desbloqueie o celular antes de editar notas.');
+  const title=clean(data.title,80)||'Nota',body=clean(data.body,2000);
+  if(!body&&!clean(data.title,80))fail(400,'Escreva um título ou texto para a nota.');
+  const base=phoneBase(old);
+  const date=clean(data.date,24)||clean(state.worldClock?.day,24)||clean(state.worldClock?.time,16)||'';
+  const notes=Array.isArray(base.notes)?[...base.notes]:[];
+  const idx=Number.isInteger(data.index)&&data.index>=0&&data.index<notes.length?data.index:-1;
+  if(idx>=0)notes[idx]={title,body,date:notes[idx].date||date};
+  else{
+   if(notes.length>=15)fail(409,'Limite de 15 notas no celular atingido.');
+   notes.unshift({title,body,date});
+  }
+  base.notes=notes;
+  next=entries.map(e=>e===old?{...e,phone:base,version:e.version+1}:e);
+ }else if(action==='phoneNoteDelete'){
+  if(old?.kind!=='phone')fail(400,'Selecione um celular.');
+  if(old.phone?.locked&&!access.master)fail(403,'Desbloqueie o celular antes de remover notas.');
+  const base=old.phone?structuredClone(old.phone):null;
+  const notes=Array.isArray(base?.notes)?base.notes:[];
+  if(!Number.isInteger(data.index)||data.index<0||data.index>=notes.length)fail(404,'Nota indisponível.');
+  base.notes=notes.filter((_,i)=>i!==data.index);
+  next=entries.map(e=>e===old?{...e,phone:base,version:e.version+1}:e);
+ }else if(action==='phoneCallStart'){
+  if(old?.kind!=='phone')fail(400,'Selecione um celular.');
+  if(old.phone?.locked&&!access.master)fail(403,'Desbloqueie o celular antes de fazer ligações.');
+  const contact=clean(data.contact,60);
+  if(!contact)fail(400,'Informe para quem deseja ligar.');
+  const now=Date.now();
+  const active=(Array.isArray(state.activePhoneCalls)?state.activePhoneCalls:[]).filter(c=>c&&(c.status==='ringing'||c.status==='connected')&&now-c.startedAt<300_000&&c.itemId!==old.id);
+  const callerChar=(state.characters||[]).find(c=>c.id===old.characterId);
+  const time=clean(state.worldClock?.time,16)||clean(old.phone?.time,16)||'';
+  active.push({id:crypto.randomUUID(),itemId:old.id,itemName:old.name,characterId:old.characterId||'',characterName:callerChar?.name||'Jogador',contact,status:'ringing',startedAt:now,time});
+  state.activePhoneCalls=active.slice(-10);
+  return true;
  }else{
   if(!old?.characterId)fail(400,'Selecione um item de inventário.');
   if(typeof data.equipped!=='boolean')fail(400,'Estado de equipamento inválido.');

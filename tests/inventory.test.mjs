@@ -200,3 +200,57 @@ test('celular imersivo protege PIN no servidor, desbloqueia permanentemente, env
  assert.ok(html.includes('Correio secreto'));
  assert.ok(html.includes('Cofre 9912'));
 });
+
+test('jogador envia mensagens, adiciona fotos, edita notas e faz ligações que o mestre atende ou recusa',()=>{
+ const state=seed();
+ state.worldClock={time:'18:45',day:'Dia 3'};
+ mutateInventory(state,'itemSave',{name:'Celular de Alice',kind:'phone',phone:{theme:'dark',useWorldClock:true,locked:false}},master);
+ const catalog=state.inventory[0];
+ mutateInventory(state,'itemGrant',{id:catalog.id,version:catalog.version,characterId:'a',quantity:1},master);
+ let copy=()=>state.inventory.find(e=>e.characterId==='a');
+
+ // Outro jogador (bob) não pode mexer no celular de Alice
+ assert.throws(()=>mutateInventory(state,'phonePlayerMessage',{id:copy().id,version:copy().version,contact:'Mãe',text:'Oi'},bob),/seu inventário/);
+
+ // Alice envia mensagem -> salva na conversa com horário global e gera alerta para o mestre
+ mutateInventory(state,'phonePlayerMessage',{id:copy().id,version:copy().version,contact:'Mãe',text:'Estou chegando!'},alice);
+ assert.equal(copy().phone.threads[0].contact,'Mãe');
+ assert.equal(copy().phone.threads[0].messages[0].from,'me');
+ assert.equal(copy().phone.threads[0].messages[0].time,'18:45');
+ assert.equal(state.phoneAlerts.at(-1).direction,'to-gm');
+
+ // Alice adiciona e remove foto
+ const jpg='data:image/jpeg;base64,/9j/2Q==';
+ mutateInventory(state,'phonePhotoAdd',{id:copy().id,version:copy().version,photo:{name:'pista.jpg',src:jpg,caption:'Placa'}},alice);
+ assert.equal(copy().photos.length,1);
+ assert.equal(copy().photos[0].caption,'Placa');
+ mutateInventory(state,'phonePhotoDelete',{id:copy().id,version:copy().version,name:'pista.jpg'},alice);
+ assert.equal(copy().photos.length,0);
+
+ // Alice cria, edita e remove nota
+ mutateInventory(state,'phoneNoteSave',{id:copy().id,version:copy().version,index:-1,title:'Endereços',body:'Rua 7'},alice);
+ assert.equal(copy().phone.notes.length,1);
+ mutateInventory(state,'phoneNoteSave',{id:copy().id,version:copy().version,index:0,title:'Endereços',body:'Rua 7, nº 42'},alice);
+ assert.equal(copy().phone.notes[0].body,'Rua 7, nº 42');
+ mutateInventory(state,'phoneNoteDelete',{id:copy().id,version:copy().version,index:0},alice);
+ assert.equal(copy().phone.notes.length,0);
+
+ // Alice liga para Mãe -> toca para o mestre -> jogador não pode atender -> mestre atende -> Alice desliga
+ mutateInventory(state,'phoneCallStart',{id:copy().id,contact:'Mãe'},alice);
+ const call1=state.activePhoneCalls[0];
+ assert.equal(call1.status,'ringing');
+ assert.equal(call1.contact,'Mãe');
+ assert.throws(()=>mutateInventory(state,'phoneCallRespond',{id:copy().id,callId:call1.id,decision:'answer'},alice),/Somente o mestre/);
+ mutateInventory(state,'phoneCallRespond',{id:copy().id,callId:call1.id,decision:'answer'},master);
+ assert.equal(state.activePhoneCalls[0].status,'connected');
+ mutateInventory(state,'phoneCallRespond',{id:copy().id,callId:call1.id,decision:'end'},alice);
+ assert.equal(copy().phone.calls[0].contact,'Mãe');
+ assert.equal(copy().phone.calls[0].type,'outgoing');
+
+ // Alice liga para Chefe -> mestre recusa com caixa postal -> fica salvo no histórico
+ mutateInventory(state,'phoneCallStart',{id:copy().id,contact:'Chefe'},alice);
+ const call2=state.activePhoneCalls.find(c=>c.contact==='Chefe');
+ mutateInventory(state,'phoneCallRespond',{id:copy().id,callId:call2.id,decision:'decline',voicemail:'Deixe seu recado após o sinal.'},master);
+ assert.equal(copy().phone.calls[0].contact,'Chefe');
+ assert.equal(copy().phone.calls[0].voicemail,'Deixe seu recado após o sinal.');
+});

@@ -270,33 +270,86 @@ async function request(path, options={}, access=credentials) {
 const campaignPath = () => '/'+credentials.id;
 const post = (path,data,access) => request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)},access).then(response=>response.json());
 
-let seenPhoneAlerts=new Set(),phoneAlertCampaign='';
+let seenPhoneAlerts=new Set(),phoneAlertCampaign='',lastPhoneCallSig='';
 function observePhoneAlerts(row){
   if(!row?.id)return;
   const alerts=Array.isArray(row.state?.phoneAlerts)?row.state.phoneAlerts:[];
   if(phoneAlertCampaign!==row.id){
     phoneAlertCampaign=row.id;
     seenPhoneAlerts=new Set(alerts.map(a=>a.id));
-    return;
+    lastPhoneCallSig='';
+  }else{
+    let stack=document.querySelector('#phone-toast-stack');
+    for(const alert of alerts){
+      if(!alert?.id||seenPhoneAlerts.has(alert.id))continue;
+      const forGm=row.master&&alert.direction==='to-gm';
+      const forPlayer=!row.master&&row.characterId&&alert.direction!=='to-gm'&&alert.characterId===row.characterId;
+      if(!forGm&&!forPlayer)continue;
+      seenPhoneAlerts.add(alert.id);
+      if(!stack){stack=document.createElement('div');stack.id='phone-toast-stack';stack.className='phone-toast-stack';document.body.append(stack);}
+      const card=document.createElement('aside');
+      card.className='phone-toast-banner';
+      card.innerHTML='<header><span>📱 '+(forGm?esc(alert.characterName||'Jogador')+' → '+esc(alert.contact):esc(alert.itemName||'Celular'))+'</span><span>'+esc(alert.time||'agora')+'</span></header>'+
+        '<strong>'+esc(forGm?alert.itemName||'Celular':alert.contact)+'</strong><p>'+esc(alert.text)+'</p>'+
+        '<div class="actions">'+(forGm?'<button type="button" class="btn small primary" data-phone-toast-reply="'+esc(alert.itemId)+'" data-phone-toast-contact="'+esc(alert.contact)+'">Responder</button>':'<button type="button" class="btn small primary" data-phone-toast-open="'+esc(alert.itemId)+'">Abrir celular</button>')+'<button type="button" class="btn small ghost" data-phone-toast-close>×</button></div>';
+      card.addEventListener('click',async e=>{
+        if(e.target.closest('[data-phone-toast-close]')){card.remove();return;}
+        const replyBtn=e.target.closest('[data-phone-toast-reply]');
+        if(replyBtn){card.remove();await refresh().catch(()=>{});handlers.phoneLiveMessage(replyBtn.dataset.phoneToastReply,replyBtn.dataset.phoneToastContact);return;}
+        const openBtn=e.target.closest('[data-phone-toast-open]');
+        if(openBtn){card.remove();await refresh().catch(()=>{});handlers.itemOpen(openBtn.dataset.phoneToastOpen);}
+      });
+      stack.append(card);
+      setTimeout(()=>card.remove(),10000);
+      if(dialog.open&&dialog.dataset.inventoryId===alert.itemId&&!dialog.querySelector('input:focus,textarea:focus')){
+        refresh().then(()=>{if(dialog.open&&dialog.dataset.inventoryId===alert.itemId&&!dialog.querySelector('input:focus,textarea:focus'))handlers.itemOpen(alert.itemId);}).catch(()=>{});
+      }
+    }
   }
-  if(row.master||!row.characterId)return;
+  syncActivePhoneCalls(row);
+}
+
+function syncActivePhoneCalls(row){
+  const calls=Array.isArray(row?.state?.activePhoneCalls)?row.state.activePhoneCalls:[];
+  const sig=JSON.stringify(calls.map(c=>[c.id,c.status,c.voicemail]));
+  if(sig===lastPhoneCallSig)return;
+  lastPhoneCallSig=sig;
   let stack=document.querySelector('#phone-toast-stack');
-  for(const alert of alerts){
-    if(!alert?.id||seenPhoneAlerts.has(alert.id)||alert.characterId!==row.characterId)continue;
-    seenPhoneAlerts.add(alert.id);
-    if(!stack){stack=document.createElement('div');stack.id='phone-toast-stack';stack.className='phone-toast-stack';document.body.append(stack);}
-    const card=document.createElement('aside');
-    card.className='phone-toast-banner';
-    card.innerHTML='<header><span>📱 '+esc(alert.itemName||'Celular')+'</span><span>'+esc(alert.time||'agora')+'</span></header>'+
-      '<strong>'+esc(alert.contact)+'</strong><p>'+esc(alert.text)+'</p>'+
-      '<div class="actions"><button type="button" class="btn small primary" data-phone-toast-open="'+esc(alert.itemId)+'">Abrir celular</button><button type="button" class="btn small ghost" data-phone-toast-close>×</button></div>';
-    card.addEventListener('click',e=>{
-      if(e.target.closest('[data-phone-toast-close]')){card.remove();return;}
-      const openBtn=e.target.closest('[data-phone-toast-open]');
-      if(openBtn){card.remove();handlers.itemOpen(openBtn.dataset.phoneToastOpen);}
-    });
-    stack.append(card);
-    setTimeout(()=>card.remove(),10000);
+  for(const old of document.querySelectorAll('[data-phone-call-banner]'))old.remove();
+  if(row.master){
+    for(const call of calls){
+      if(!['ringing','connected'].includes(call.status))continue;
+      if(!stack){stack=document.createElement('div');stack.id='phone-toast-stack';stack.className='phone-toast-stack';document.body.append(stack);}
+      const card=document.createElement('aside');
+      card.className='phone-toast-banner phone-call-banner';
+      card.dataset.phoneCallBanner=call.id;
+      card.innerHTML='<header><span>📞 '+(call.status==='ringing'?'Chamada recebida':'🟢 Em ligação ao vivo')+'</span><span>'+esc(call.time||'')+'</span></header>'+
+        '<strong>'+esc(call.characterName||'Jogador')+' → '+esc(call.contact)+'</strong>'+
+        '<p>'+esc(call.itemName||'Celular')+'</p>'+
+        '<div class="actions">'+(call.status==='ringing'
+          ? '<button type="button" class="btn small primary" data-gm-call-act="answer">Atender</button><button type="button" class="btn small ghost" data-gm-call-act="voicemail">Caixa postal</button><button type="button" class="btn small danger" data-gm-call-act="decline">Recusar</button>'
+          : '<button type="button" class="btn small danger" data-gm-call-act="end">Encerrar ligação</button>')+'</div>';
+      card.addEventListener('click',async e=>{
+        const btn=e.target.closest('[data-gm-call-act]');if(!btn)return;
+        const act=btn.dataset.gmCallAct;
+        if(act==='voicemail'){
+          modal('🎙 Recusar com caixa postal','<input type="hidden" name="id" value="'+esc(call.itemId)+'"><input type="hidden" name="callId" value="'+esc(call.id)+'">'+
+            '<p class="muted">A ligação de <strong>'+esc(call.characterName)+'</strong> para <strong>'+esc(call.contact)+'</strong> cairá na caixa postal com a mensagem abaixo:</p>'+
+            area('voicemail','Recado da caixa postal','','rows="3" maxlength="600" placeholder="Ex.: Olá, não posso atender agora..."')+
+            submit('Enviar para caixa postal'),'phoneCallVoicemail');
+          return;
+        }
+        try{await action('phoneCallRespond',{id:call.itemId,callId:call.id,decision:act});}catch(err){toast(err.message);}
+      });
+      stack.append(card);
+    }
+  }
+  if(dialog.open&&dialog.dataset.inventoryId){
+    const openCall=calls.find(c=>c.itemId===dialog.dataset.inventoryId);
+    if(openCall||dialog.querySelector('[data-phone-call-overlay]')){
+      const openId=dialog.dataset.inventoryId;
+      refresh().then(()=>{if(dialog.open&&dialog.dataset.inventoryId===openId)handlers.itemOpen(openId);}).catch(()=>{});
+    }
   }
 }
 
@@ -911,21 +964,28 @@ function masteryMarkup(character) {
 }
 
 function sheetSavedRolls(character,state){
-  return '<section class="sheet-section sheet-saved-rolls"><div class="sheet-section-heading"><h3>Rolagens personalizadas</h3>'+button('Nova rolagem','sheetRollEdit','small','plus')+'</div>'+
+  const mod=characterModuleConfig(state);
+  return '<section class="sheet-section sheet-saved-rolls"><div class="sheet-section-heading"><h3>'+esc(mod.rolls.label)+'</h3>'+button('Nova rolagem','sheetRollEdit','small','plus')+'</div>'+
     ((character.rollButtons||[]).length?'<div class="saved-roll-grid">'+character.rollButtons.map(roll=>'<div class="saved-roll-card"><button type="button" class="saved-roll" data-act="sheetSavedRoll" data-id="'+esc(roll.id)+'"><strong>'+esc(roll.name)+'</strong><small>'+esc(displaySheetFormula(sheetSavedRollFormula(character,roll),state,character))+'</small></button>'+(sheetView.editing?button('Configurar rolagem','sheetRollEdit','small','',roll.id):'')+'</div>').join('')+'</div>':'<p class="muted">Crie atalhos como Ataque: 2d6 + Força ou um dado de faces personalizadas, como 1d7.</p>')+'</section>';
 }
 
 function sheetDice(character,state) {
+  const mod=characterModuleConfig(state);
+  const showRolls=mod.rolls.enabled||(character.rollButtons||[]).length>0;
+  const showDice=mod.dice.enabled;
+  const hasMasteries=(character.masteries||[]).length>0;
+  if(!showRolls&&!showDice&&!hasMasteries)return '';
   const dice = diceFaces.map(faces=>'<button type="button" data-act="sheetDie" data-id="'+faces+'" class="die-button die-'+faces+'" aria-label="Adicionar d'+faces+'"><span>'+faces+'</span></button>').join('');
   const history = state.rolls.filter(roll=>roll.characterId===character.id||!roll.characterId&&roll.actor===character.name).slice(0,5);
-  const saved=sheetSavedRolls(character,state);
-  return '<section class="sheet-panel" data-sheet-tone="dice"><div class="sheet-panel-header"><h2>Dados</h2></div><div class="sheet-body">'+
-    select('visibility','Visibilidade da rolagem',rollVisibilityOptions(current.master),sheetView.visibility||(current.master?'gm':'public')).replace('<select ','<select data-sheet-roll-visibility ')+masteryMarkup(character)+saved+'<div class="die-grid">'+dice+'</div><form class="stack" data-form="sheetRoll">'+
+  const saved=showRolls?sheetSavedRolls(character,state):'';
+  const freeDice=showDice?'<div class="die-grid">'+dice+'</div><form class="stack" data-form="sheetRoll">'+
     select('mode','Modo do teste de d20',{normal:'Normal',advantage:'Vantagem (melhor de 2d20)',disadvantage:'Desvantagem (pior de 2d20)'},sheetView.rollMode||'normal').replace('<select ','<select data-sheet-roll-mode ')+input('formula','Expressão',sheetView.formula,'text','data-sheet-formula required maxlength="'+rollFormulaLimit+'" placeholder="Ex. 2d6 + Força"')+
     '<div class="sheet-dice-settings">'+input('bonus','Bônus',sheetView.bonus,'number','data-sheet-bonus step="1" min="-9999" max="9999" placeholder="0"')+
     sheetControl('Remover último dado','sheetUndo','','')+'↶</button>'+
     sheetControl('Limpar rolagem','sheetClear','','')+'×</button></div>'+
-    '<button class="btn primary sheet-roll-button" type="submit">'+svg('dice')+'Rolar dados</button></form>'+
+    '<button class="btn primary sheet-roll-button" type="submit">'+svg('dice')+'Rolar dados</button></form>':'';
+  return '<section class="sheet-panel" data-sheet-tone="dice"><div class="sheet-panel-header"><h2>'+esc(showDice?mod.dice.label:mod.rolls.label)+'</h2></div><div class="sheet-body">'+
+    select('visibility','Visibilidade da rolagem',rollVisibilityOptions(current.master),sheetView.visibility||(current.master?'gm':'public')).replace('<select ','<select data-sheet-roll-visibility ')+masteryMarkup(character)+saved+freeDice+
     (history.length?'<section class="sheet-section"><h3>Últimas rolagens</h3><ul class="roll-list">'+history.map(roll=>rollListItem(roll,false,true)).join('')+'</ul></section>':'')+'</div></section>';
 }
 
@@ -1387,7 +1447,8 @@ function render() {
 
 function observeRolls(row) {
   if(row.id===current.id&&row.state?.worldClock)current.state.worldClock=row.state.worldClock;
-  if(row.id===current.id&&Array.isArray(row.state?.phoneAlerts)){current.state.phoneAlerts=row.state.phoneAlerts;observePhoneAlerts(row);}
+  if(row.id===current.id&&row.state?.activePhoneCalls!==undefined)current.state.activePhoneCalls=row.state.activePhoneCalls;
+  if(row.id===current.id&&(Array.isArray(row.state?.phoneAlerts)||row.state?.activePhoneCalls!==undefined)){if(Array.isArray(row.state?.phoneAlerts))current.state.phoneAlerts=row.state.phoneAlerts;observePhoneAlerts(row);}
   if(row.id===current.id&&Array.isArray(row.state?.checkRequests)&&row.rev>=Math.max(current.rev,sceneRevision)){
     if(row.checkVersion)checkStamp=row.checkVersion;
     current.state.checkRequests=row.state.checkRequests;
@@ -1422,7 +1483,7 @@ function observeRolls(row) {
 function applyPortraits(scope=main,receiptItems=[]) {
   const access=credentials;
   const identity=access?access.id+'/'+access.key:'';
-  const allowed=new Set([...receiptItems.map(i=>i.portrait?.id),...(current.state.investigationReceipts||[]).flatMap(r=>r.items.map(i=>i.portrait?.id)),...(current.state.sharing?.received||[]).map(g=>g.material?.portrait?.id),...(current.state.inventory||[]).flatMap(item=>item.portrait?.id?[item.portrait.id]:[]),...current.state.tokens.flatMap(token=>token.loot?.item?.portrait?.id?[token.loot.item.portrait.id]:[]),...current.state.tokens.flatMap(token=>token.portrait?[token.portrait.id]:[]),...current.state.characters.flatMap(c=>[c.portrait?.id,c.basePortrait?.id,c.injury?.image?.id]),...((current.master?current.state.sceneLibrary?.scenes||[]:[]).flatMap(scene=>scene.map?[scene.map.id]:[])),...(current.state.map?[current.state.map.id]:[])]);
+  const allowed=new Set([...receiptItems.map(i=>i.portrait?.id),...(current.state.investigationReceipts||[]).flatMap(r=>r.items.map(i=>i.portrait?.id)),...(current.state.sharing?.received||[]).map(g=>g.material?.portrait?.id),...(current.state.inventory||[]).flatMap(item=>item.portrait?.id?[item.portrait.id]:[]),...current.state.tokens.flatMap(token=>token.loot?.item?.portrait?.id?[token.loot.item.portrait.id]:[]),...current.state.tokens.flatMap(token=>token.portrait?[token.portrait.id]:[]),...current.state.characters.flatMap(c=>[c.portrait?.id,c.basePortrait?.id,c.injury?.image?.id,...(c.portraits||[]).map(p=>p?.id),...(c.companions||[]).map(p=>p?.portrait?.id)]),...((current.master?current.state.sceneLibrary?.scenes||[]:[]).flatMap(scene=>scene.map?[scene.map.id]:[])),...(current.state.map?[current.state.map.id]:[])]);
   for(const [id,entry] of portraitCache) {
     if(identity!==portraitIdentity||!allowed.has(id)) {
       portraitCache.delete(id);
@@ -2336,7 +2397,7 @@ const handlers = {
     await action('worldClock',{deltaMinutes:Number(delta)});
     if(dialog.open)handlers.worldClockEdit();
   },
-  phoneLiveMessage(itemId){
+  phoneLiveMessage(itemId,defaultContact=''){
     if(!current.master)return;
     const item=(current.state.inventory||[]).find(i=>i.id===itemId&&i.kind==='phone');
     if(!item)return;
@@ -2345,13 +2406,13 @@ const handlers = {
     modal('✉ Enviar mensagem ao vivo',
       '<input type="hidden" name="id" value="'+esc(item.id)+'"><input type="hidden" name="version" value="'+esc(item.version||0)+'">'+
       '<p class="muted">A mensagem chega imediatamente ao celular <strong>'+esc(item.name)+'</strong> com uma notificação discreta na tela do jogador.</p>'+
-      input('contact','Remetente (ex.: Mãe, Chefe, Desconhecido)','','text','required maxlength="60" list="phone-contacts-list" autocomplete="off"')+
+      input('contact','Remetente (ex.: Mãe, Chefe, Desconhecido)',defaultContact,'text','required maxlength="60" list="phone-contacts-list" autocomplete="off"')+
       '<datalist id="phone-contacts-list">'+existingContacts.map(c=>'<option value="'+esc(c)+'">').join('')+'</datalist>'+
       '<div class="form-grid">'+
         select('from','Tipo',{them:'Recebida (notifica o jogador)',me:'Enviada pelo dono do celular',system:'Aviso do sistema'},'them')+
         input('time','Horário (vazio usa o relógio global)',defaultTime,'text','maxlength="16" placeholder="Ex.: 14:35"')+
       '</div>'+
-      textarea('text','Mensagem','','rows="3" required maxlength="1000" placeholder="Digite a mensagem..."')+
+      area('text','Mensagem','','rows="3" required maxlength="1000" placeholder="Digite a mensagem..."')+
       submit('Enviar mensagem'),'phoneLiveMessage');
   },
   journalEdit(id){const entry=current.state.journal?.find(e=>e.id===id);if(id&&(!entry||!current.master&&!entry.canEdit))return;modal(entry?'Editar documento':'Novo documento',journalEditor(entry,currentView(),gmUI()),'journal');},
@@ -2937,8 +2998,8 @@ const handlers = {
       '<input type="hidden" name="id" value="'+esc(c.id)+'"><input type="hidden" name="companionId" value="'+esc(comp?.id||'')+'">'+
       input('name','Nome',comp?.name||'','text','required maxlength="80" placeholder="Ex.: Lobo Cinzento, Corvo, Drone"')+
       input('role','Espécie / Papel (opcional)',comp?.role||'','text','maxlength="80" placeholder="Ex.: Companheiro animal, Familiar, Montaria"')+
-      textarea('stats','Atributos ou marcadores rápidos (até 4, um por linha: Rótulo: Valor)',statsText,'rows="3" placeholder="Ex.:\nVínculo: 3\nFaro: +2"')+
-      textarea('notes','Notas e habilidades',comp?.notes||'','rows="4" maxlength="1500" placeholder="Habilidades, comportamento, vínculo..."')+
+      area('stats','Atributos ou marcadores rápidos (até 4, um por linha: Rótulo: Valor)',statsText,'rows="3" placeholder="Ex.:\nVínculo: 3\nFaro: +2"')+
+      area('notes','Notas e habilidades',comp?.notes||'','rows="4" maxlength="1500" placeholder="Habilidades, comportamento, vínculo..."')+
       submit(comp?'Salvar alterações':'Adicionar companheiro'),'companionSave');
   },
   companionPortrait(companionId) {
@@ -2962,7 +3023,7 @@ const handlers = {
     if (!current.master) return;
     const c=currentSheet(),comp=(c?.companions||[]).find(item=>item.id===companionId);
     if (!comp) return;
-    await action('tokenAdd',{name:comp.name,color:c.color||'jade',size:0.5,sceneId:current.state.sceneId});
+    await action('tokenAdd',{name:comp.name,color:c.color||'jade',size:0.5,sceneId:current.state.sceneId,companionCharacterId:c.id,companionId:comp.id});
     toast(comp.name+' adicionado à mesa (tamanho 0,5 célula).');
   },
   sheetDie(faces) {
@@ -3638,6 +3699,29 @@ const forms = {
     await action('phoneLiveMessage',{id:data.id,version:Number(data.version),contact:data.contact,from:data.from,time:data.time,text:data.text});
     toast('Mensagem enviada ao celular.');
   },
+  async phonePlayerMessage(data){
+    await action('phonePlayerMessage',{id:data.id,version:Number(data.version),contact:data.contact,text:data.text});
+    handlers.itemOpen(data.id);
+  },
+  async phonePhotoAdd(data,form){
+    const file=form?.elements?.photoFile?.files?.[0];
+    if(!file||!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>12*1024*1024)throw new Error('Selecione uma imagem PNG, JPG ou WebP de até 12 MB.');
+    const image=await createImageBitmap(file);
+    let src;
+    try{
+      const canvas=document.createElement('canvas');let scale=Math.min(1,960/Math.max(image.width,image.height));
+      do{canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);src=canvas.toDataURL('image/jpeg',.8);scale*=.8;}while(src.length>150000);
+    }finally{image.close();}
+    await action('phonePhotoAdd',{id:data.id,version:Number(data.version),photo:{name:file.name,src,caption:data.caption||''}});
+    handlers.itemOpen(data.id);
+  },
+  async phoneNoteSave(data){
+    await action('phoneNoteSave',{id:data.id,version:Number(data.version),index:Number(data.index),title:data.title,body:data.body});
+    handlers.itemOpen(data.id);
+  },
+  async phoneCallVoicemail(data){
+    await action('phoneCallRespond',{id:data.id,callId:data.callId,decision:'decline',voicemail:data.voicemail||''});
+  },
   companionSave(data) {
     const stats=String(data.stats||'').split(/\r?\n/).map(line=>{
       const idx=line.indexOf(':');
@@ -4261,5 +4345,46 @@ dialog.addEventListener('click',event=>phoneClick(event.target,{
       if(input){input.value='';input.focus();}
       if(chassis){chassis.classList.remove('is-shaking');void chassis.offsetWidth;chassis.classList.add('is-shaking');}
     }
+  },
+  async onReply({id,version,contact,text}){
+    try{await action('phonePlayerMessage',{id,version,contact,text});handlers.itemOpen(id);}catch(err){toast(err.message);}
+  },
+  onNewMessage({id,version}){
+    modal('Nova mensagem','<input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="version" value="'+esc(version)+'">'+
+      input('contact','Destinatário (nome ou número)','','text','required maxlength="60" placeholder="Ex.: Mãe, Chefe, Delegacia"')+
+      area('text','Mensagem','','rows="3" required maxlength="1000" placeholder="Digite sua mensagem..."')+
+      submit('Enviar mensagem'),'phonePlayerMessage');
+  },
+  onPhotoAdd({id,version}){
+    modal('Adicionar foto à galeria','<input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="version" value="'+esc(version)+'">'+
+      '<label>Foto (PNG, JPG ou WebP)<input type="file" name="photoFile" accept="image/jpeg,image/png,image/webp" required></label>'+
+      input('caption','Legenda (opcional)','','text','maxlength="120" placeholder="Ex.: Placa do carro, Entrada do galpão"')+
+      submit('Salvar foto'),'phonePhotoAdd');
+  },
+  async onPhotoDelete({id,version,name}){
+    try{await action('phonePhotoDelete',{id,version,name});handlers.itemOpen(id);}catch(err){toast(err.message);}
+  },
+  onNoteEdit({id,version,index}){
+    const item=(current.state.inventory||[]).find(i=>i.id===id);
+    const note=index>=0?item?.phone?.notes?.[index]:null;
+    modal(note?'Editar nota':'Nova nota no celular','<input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="version" value="'+esc(version)+'"><input type="hidden" name="index" value="'+index+'">'+
+      input('title','Título',note?.title||'','text','maxlength="80" placeholder="Ex.: Pistas, Endereço, Senhas"')+
+      area('body','Texto da nota',note?.body||'','rows="5" maxlength="2000" placeholder="Escreva aqui..."')+
+      submit(note?'Salvar nota':'Criar nota'),'phoneNoteSave');
+  },
+  async onNoteDelete({id,version,index}){
+    try{await action('phoneNoteDelete',{id,version,index});handlers.itemOpen(id);}catch(err){toast(err.message);}
+  },
+  async onCallStart({id,contact}){
+    try{await action('phoneCallStart',{id,contact});handlers.itemOpen(id);}catch(err){toast(err.message);}
+  },
+  async onCallEnd({id,callId}){
+    try{await action('phoneCallRespond',{id,callId,decision:'end'});handlers.itemOpen(id);}catch(err){toast(err.message);}
   }
 }));
+dialog.addEventListener('keydown',event=>{
+  if(event.key!=='Enter')return;
+  if(event.target.matches('[data-phone-reply-input]')){event.preventDefault();event.target.closest('.phone-chat-composer')?.querySelector('[data-phone-reply-send]')?.click();}
+  else if(event.target.matches('[data-phone-dial-input]')){event.preventDefault();event.target.closest('.phone-dialer-bar')?.querySelector('[data-phone-dial-btn]')?.click();}
+  else if(event.target.matches('[data-phone-pin-input]')){event.preventDefault();event.target.closest('.phone-unlock-box')?.querySelector('[data-phone-unlock-submit]')?.click();}
+});

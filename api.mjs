@@ -468,7 +468,12 @@ function mutate(state, action, data, access) {
     const actor=ownedCharacter(state,access);
     const liveMove=action==='tokenMove'&&(!data.sceneId||data.sceneId===activeSceneId(state));
     const oldEntries=liveMove?new Map((state.table?.exploration||[]).map(p=>[p.id,p.lastEntry?.id])):null;
-    withScene(state,data.sceneId,master,world=>mutateTable(world,action,data,master,master?'Mestre':actor?.name,actor?.id));
+    let tableData=data;
+    if(action==='tokenAdd'&&master&&data.companionCharacterId&&data.companionId){
+      const comp=(state.characters||[]).find(c=>c.id===data.companionCharacterId)?.companions?.find(p=>p.id===data.companionId);
+      if(comp?.portrait)tableData={...data,portrait:{...comp.portrait},icon:'auto'};
+    }
+    withScene(state,data.sceneId,master,world=>mutateTable(world,action,tableData,master,master?'Mestre':actor?.name,actor?.id));
     if(liveMove){
       const entered=(state.table?.exploration||[]).filter(p=>p.lastEntry&&oldEntries.get(p.id)!==p.lastEntry.id);
       for(const region of entered){
@@ -627,6 +632,7 @@ function mutate(state, action, data, access) {
           else delete character.fieldLabels;
           delete character.fields;
         }
+        const previousStarter=state.sheetStarter?structuredClone(state.sheetStarter):null;
         if(data.starter){
           state.sheetStarter=normalizeSheetStarter(state.fields,data.starter);
         }else if(data.source){
@@ -654,6 +660,16 @@ function mutate(state, action, data, access) {
                 character.bodyStress={enabled:true,mode:'simple',regions:{head:{value:0,limit:3},torso:{value:0,limit:3},leftArm:{value:0,limit:3},rightArm:{value:0,limit:3},leftLeg:{value:0,limit:3},rightLeg:{value:0,limit:3}}};
               }else if(starter.bodyStressEnabled===false&&character.bodyStress?.enabled){
                 character.bodyStress={...character.bodyStress,enabled:false};
+              }
+              for(const key of ['skills','abilities','rollButtons','masteries']){
+                const prevIds=new Set((previousStarter?.[key]||[]).map(item=>item.id));
+                const nextList=starter[key]||[];
+                const nextById=new Map(nextList.map(item=>[item.id,item]));
+                const kept=(character[key]||[])
+                  .filter(item=>!prevIds.has(item.id)||nextById.has(item.id))
+                  .map(item=>nextById.has(item.id)?structuredClone(nextById.get(item.id)):item);
+                const keptIds=new Set(kept.map(item=>item.id));
+                character[key]=[...kept,...structuredClone(nextList.filter(item=>!keptIds.has(item.id)))];
               }
             }
           }
@@ -1236,7 +1252,9 @@ function view(row,access,sceneId) {
   state.audio={...audioView(row.state.audio,access.master),ambient:ambientAt(row.state,ownedCharacter(row.state,access),access.master)};
   const own=ownedCharacter(scoped,access);
   const phoneAlerts=phoneAlertsView(row.state,access,own);
+  const activePhoneCalls=activePhoneCallsView(row.state,access,own);
   state.phoneAlerts=phoneAlerts;
+  if(activePhoneCalls.length)state.activePhoneCalls=activePhoneCalls;
   if(row.state.worldClock)state.worldClock=row.state.worldClock;
   const table=projectedTable(scoped,access,own);
   Object.assign(state,table);
@@ -1271,14 +1289,22 @@ function phoneAlertsView(state,access,own){
   const cutoff=Date.now()-300_000;
   if(access.master)return list.filter(a=>a&&a.at>cutoff);
   if(access.guest||access.spectator||!own)return [];
-  return list.filter(a=>a&&a.at>cutoff&&a.characterId===own.id);
+  return list.filter(a=>a&&a.at>cutoff&&a.direction!=='to-gm'&&a.characterId===own.id);
+}
+function activePhoneCallsView(state,access,own){
+  const list=Array.isArray(state.activePhoneCalls)?state.activePhoneCalls:[];
+  const now=Date.now();
+  const live=list.filter(c=>c&&(c.status==='ringing'||c.status==='connected'?now-c.startedAt<300_000:now-(c.endedAt||c.startedAt)<20_000));
+  if(access.master)return live;
+  if(access.guest||access.spectator||!own)return [];
+  return live.filter(c=>c.characterId===own.id);
 }
 
 const toolVersion=items=>rollVersion((items||[]).map(item=>({id:item.id+':'+item.version})));
 
 export function sceneView(row,access,sceneId){
   const visible=view(row,access,sceneId);
-  return {type:'scene',checkVersion:checkVersion(visible.state.checkRequests),id:visible.id,rev:visible.rev,master:visible.master,role:visible.role,characterId:visible.characterId,needsCharacter:visible.needsCharacter,serverTime:visible.serverTime,rollVersion:rollVersion(visible.state.rolls||[]),messageVersion:messageVersion(visible.state.messages||[]),state:{checkRequests:visible.state.checkRequests,...(access.master?{investigations:visible.state.investigations,travelRequests:visible.state.travelRequests||[]}:{investigationReceipts:visible.state.investigationReceipts}),...(access.spectator?{spectatorVision:visible.state.spectatorVision}:{}),...(visible.state.worldClock?{worldClock:visible.state.worldClock}:{}),...(visible.state.phoneAlerts?.length?{phoneAlerts:visible.state.phoneAlerts}:{}),sessionClocks:visible.state.sessionLog.clocks,cinematic:visible.state.cinematic,scene:visible.state.scene,sceneId:visible.state.sceneId,activeSceneId:visible.state.activeSceneId,sessionName:visible.state.sessionName,...(visible.master?{sceneLibrary:visible.state.sceneLibrary}:{}),journalVersion:toolVersion(visible.state.journal),sheetTemplatesVersion:toolVersion(visible.state.sheetTemplates?.items),narrations:visible.state.narrations||[],messages:visible.state.messages||[],rolls:visible.state.rolls||[],table:visible.state.table,tokens:visible.state.tokens,map:visible.state.map||null}};
+  return {type:'scene',checkVersion:checkVersion(visible.state.checkRequests),id:visible.id,rev:visible.rev,master:visible.master,role:visible.role,characterId:visible.characterId,needsCharacter:visible.needsCharacter,serverTime:visible.serverTime,rollVersion:rollVersion(visible.state.rolls||[]),messageVersion:messageVersion(visible.state.messages||[]),state:{checkRequests:visible.state.checkRequests,...(access.master?{investigations:visible.state.investigations,travelRequests:visible.state.travelRequests||[]}:{investigationReceipts:visible.state.investigationReceipts}),...(access.spectator?{spectatorVision:visible.state.spectatorVision}:{}),...(visible.state.worldClock?{worldClock:visible.state.worldClock}:{}),...(visible.state.phoneAlerts?.length?{phoneAlerts:visible.state.phoneAlerts}:{}),...(visible.state.activePhoneCalls?.length?{activePhoneCalls:visible.state.activePhoneCalls}:{}),sessionClocks:visible.state.sessionLog.clocks,cinematic:visible.state.cinematic,scene:visible.state.scene,sceneId:visible.state.sceneId,activeSceneId:visible.state.activeSceneId,sessionName:visible.state.sessionName,...(visible.master?{sceneLibrary:visible.state.sceneLibrary}:{}),journalVersion:toolVersion(visible.state.journal),sheetTemplatesVersion:toolVersion(visible.state.sheetTemplates?.items),narrations:visible.state.narrations||[],messages:visible.state.messages||[],rolls:visible.state.rolls||[],table:visible.state.table,tokens:visible.state.tokens,map:visible.state.map||null}};
 }
 
 async function update(store, row, operation,commit=null) {
@@ -1623,7 +1649,8 @@ export async function api(request,store) {
       delete scene.checkRequests;
       if(!messagesChanged&&!('table' in Object.fromEntries(params)))delete scene.messages;
       const stamp=checks?checkVersion(checks):null;
-      return json({id:row.id,rev:row.rev,master,role:master?'master':access.guest?'guest':access.spectator?'spectator':'player',characterId:ownedCharacter(row.state,access)?.id||null,needsCharacter:!master&&!access.spectator&&!ownedCharacter(row.state,access),rollVersion:version,messageVersion:msgVersion,latestMessageVersion:msgVersion,checkVersion:stamp,serverTime:Date.now(),state:{mediaCheck:mediaCheckView(row.state,access),...(row.state.worldClock?{worldClock:row.state.worldClock}:{}),phoneAlerts:phoneAlertsView(row.state,access,character),...(checks&&params.get('checks')!==stamp?{checkRequests:checks}:{}),cinematic:cinematicView(row.state,access),...(!master?{narrations:narrationView(row.state,access)}:{}),audio:{...audioView(row.state.audio,master,{includeLibrary:false}),ambient:moving?.ambient??ambientAt(row.state,ownedCharacter(row.state,access),master)},...(moving?.points?{movingPoints:moving.points}:{}),...(moving?.tokens?{movingTokens:moving.tokens}:{}),...(changed?{rolls}:{}),...(messagesChanged?{messages}:{}),...scene}});
+      const liveCalls=activePhoneCallsView(row.state,access,character);
+      return json({id:row.id,rev:row.rev,master,role:master?'master':access.guest?'guest':access.spectator?'spectator':'player',characterId:ownedCharacter(row.state,access)?.id||null,needsCharacter:!master&&!access.spectator&&!ownedCharacter(row.state,access),rollVersion:version,messageVersion:msgVersion,latestMessageVersion:msgVersion,checkVersion:stamp,serverTime:Date.now(),state:{mediaCheck:mediaCheckView(row.state,access),...(row.state.worldClock?{worldClock:row.state.worldClock}:{}),phoneAlerts:phoneAlertsView(row.state,access,character),...(liveCalls.length?{activePhoneCalls:liveCalls}:{}),...(checks&&params.get('checks')!==stamp?{checkRequests:checks}:{}),cinematic:cinematicView(row.state,access),...(!master?{narrations:narrationView(row.state,access)}:{}),audio:{...audioView(row.state.audio,master,{includeLibrary:false}),ambient:moving?.ambient??ambientAt(row.state,ownedCharacter(row.state,access),master)},...(moving?.points?{movingPoints:moving.points}:{}),...(moving?.tokens?{movingTokens:moving.tokens}:{}),...(changed?{rolls}:{}),...(messagesChanged?{messages}:{}),...scene}});
     }
     if (method === 'GET' && route === 'asset') {
       const viewer=ownedCharacter(row.state,access);

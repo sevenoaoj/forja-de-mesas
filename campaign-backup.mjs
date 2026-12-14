@@ -88,7 +88,7 @@ export function backupAssets(state){
  if(total>90_000_000||byId.size>1200)fail(413,'O backup suporta até 90 MB de arquivos por campanha.');return [...byId.values()];
 }
 function portableState(source){
- const state=structuredClone(source);state.members=[];delete state.spectatorInvite;delete state.cinematicRun;delete state.checkRequests;delete state.materialShares;delete state.investigationReceipts;delete state.phoneAlerts;
+ const state=structuredClone(source);state.members=[];delete state.spectatorInvite;delete state.cinematicRun;delete state.checkRequests;delete state.materialShares;delete state.investigationReceipts;delete state.phoneAlerts;delete state.activePhoneCalls;
  if(state.messages!==undefined)state.messages=[];
  if(state.table?.lootEvents)state.table.lootEvents=[];for(const scene of state.sceneLibrary?.scenes||[])if(scene.table?.lootEvents)scene.table.lootEvents=[];
  for(const c of state.characters)delete c.ownerId;

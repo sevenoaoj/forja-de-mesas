@@ -141,7 +141,11 @@ export async function preparePhonePhotos(form,item){
  return existing;
 }
 function readingCard(e,esc,row){
- if(e.kind==='phone')return renderImmersivePhone(e,{esc,worldClock:row?.state?.worldClock||null,master:Boolean(row?.master)});
+ if(e.kind==='phone'){
+  const canInteract=Boolean(row?.master||e.characterId&&row?.characterId===e.characterId);
+  const activeCall=(row?.state?.activePhoneCalls||[]).find(c=>c.itemId===e.id)||null;
+  return renderImmersivePhone(e,{esc,worldClock:row?.state?.worldClock||null,master:Boolean(row?.master),canInteract,activeCall});
+ }
  if(!readable(e.kind)||!e.content&&!e.origin)return '';
  return '<section data-document="'+esc(e.kind)+'" class="item-reading '+(e.kind==='diaryPage'?'reading-diary':'reading-paper')+'"><h4>'+esc(e.categoryName||kinds[e.kind])+'</h4>'+(e.origin?'<small>'+esc(e.origin)+'</small>':'')+'<p>'+esc(e.content||'')+'</p></section>';
 }

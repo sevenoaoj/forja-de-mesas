@@ -38,7 +38,7 @@ function crackedOverlay() {
     '</g></svg>';
 }
 
-export function renderImmersivePhone(item,{esc,worldClock=null,master=false}={}) {
+export function renderImmersivePhone(item,{esc,worldClock=null,master=false,canInteract=false,activeCall=null}={}) {
   const photos=(item.photos||[]).filter(p=>photoSource(p?.src));
   const cfg=item.phone||{};
   const theme=['dark','light','cracked','retro'].includes(cfg.theme)?cfg.theme:'dark';
@@ -70,7 +70,11 @@ export function renderImmersivePhone(item,{esc,worldClock=null,master=false}={})
     return '<div class="phone-bubble '+(msg.from==='me'?'sent':'')+'">'+inlinePhoto+(msg.text?'<p>'+esc(msg.text)+'</p>':'')+(msg.time?'<time>'+esc(msg.time)+'</time>':'')+'</div>';
   };
 
-  const threadListHtml=threads.length
+  const newThreadBar=canInteract
+    ? '<div class="phone-action-bar"><button type="button" class="btn small primary" data-phone-new-msg data-id="'+esc(item.id)+'" data-version="'+esc(item.version||0)+'">+ Nova mensagem</button></div>'
+    : '';
+
+  const threadListHtml=newThreadBar+(threads.length
     ? '<div class="phone-thread-list" data-phone-thread-list>'+threads.map((t,idx)=>{
         const last=t.messages?.at(-1);
         const preview=last?(last.deleted?'🚫 Mensagem apagada':last.photo?'📷 Foto':last.text):'Sem mensagens';
@@ -82,30 +86,52 @@ export function renderImmersivePhone(item,{esc,worldClock=null,master=false}={})
       }).join('')+'</div>'+
       threads.map((t,idx)=>
         '<div class="phone-thread-view" data-phone-thread-view="'+idx+'" hidden>'+
-          '<header class="phone-chat-head"><button type="button" class="phone-back-btn" data-phone-thread-back>‹</button><div><strong>'+esc(t.contact)+'</strong>'+(t.subtitle?'<small>'+esc(t.subtitle)+'</small>':'')+'</div></header>'+
+          '<header class="phone-chat-head"><button type="button" class="phone-back-btn" data-phone-thread-back>‹</button><div><strong>'+esc(t.contact)+'</strong>'+(t.subtitle?'<small>'+esc(t.subtitle)+'</small>':'')+'</div>'+
+          (canInteract?'<button type="button" class="phone-mini-call" data-phone-quick-call="'+esc(t.contact)+'" data-id="'+esc(item.id)+'" title="Ligar para '+esc(t.contact)+'">📞</button>':'')+'</header>'+
           '<div class="phone-chat-scroll">'+(t.messages?.length?t.messages.map(renderMessage).join(''):'<p class="phone-empty">Sem mensagens.</p>')+'</div>'+
+          (canInteract?'<div class="phone-chat-composer"><input type="text" data-phone-reply-input placeholder="Escrever mensagem..." maxlength="1000" autocomplete="off"><button type="button" class="phone-send-btn" data-phone-reply-send data-id="'+esc(item.id)+'" data-version="'+esc(item.version||0)+'" data-contact="'+esc(t.contact)+'" aria-label="Enviar">➤</button></div>':'')+
         '</div>'
       ).join('')
-    : '<p class="phone-empty">Nenhuma conversa salva.</p>';
+    : '<p class="phone-empty">Nenhuma conversa salva.</p>');
 
-  const callsHtml=calls.length
-    ? '<ul class="phone-call-list">'+calls.map((c,i)=>{
+  const dialerBar=canInteract
+    ? '<div class="phone-dialer-bar"><input type="text" data-phone-dial-input placeholder="Ligar para (nome ou número)..." maxlength="60" autocomplete="off"><button type="button" class="phone-call-go" data-phone-dial-btn data-id="'+esc(item.id)+'">📞 Ligar</button></div>'
+    : '';
+
+  const callsHtml=dialerBar+(calls.length
+    ? '<ul class="phone-call-list">'+calls.map((c)=>{
         const icon=c.type==='missed'?'↙':c.type==='incoming'?'↙':'↗';
         const label=c.type==='missed'?'Perdida':c.type==='incoming'?'Recebida':'Efetuada';
         return '<li class="phone-call-item is-'+esc(c.type)+'">'+
-          '<div class="phone-call-main"><span class="phone-call-icon" aria-hidden="true">'+icon+'</span><div><strong>'+esc(c.contact)+'</strong><small>'+label+(c.duration?' · '+esc(c.duration):'')+'</small></div><time>'+esc(c.time||'')+'</time></div>'+
+          '<div class="phone-call-main"><span class="phone-call-icon" aria-hidden="true">'+icon+'</span><div><strong>'+esc(c.contact)+'</strong><small>'+label+(c.duration?' · '+esc(c.duration):'')+'</small></div><time>'+esc(c.time||'')+'</time>'+
+          (canInteract?'<button type="button" class="phone-mini-call" data-phone-quick-call="'+esc(c.contact)+'" data-id="'+esc(item.id)+'" title="Ligar de volta">📞</button>':'')+'</div>'+
           (c.voicemail?'<details class="phone-voicemail"><summary>🎙 Ouvir correio de voz</summary><p>'+esc(c.voicemail)+'</p></details>':'')+
         '</li>';
       }).join('')+'</ul>'
-    : '<p class="phone-empty">Nenhum registro de ligação.</p>';
+    : '<p class="phone-empty">Nenhum registro de ligação.</p>');
 
-  const notesHtml=notes.length
-    ? '<div class="phone-notes-list">'+notes.map(n=>
-        '<article class="phone-note-card"><header><strong>'+esc(n.title||'Nota')+'</strong>'+(n.date?'<time>'+esc(n.date)+'</time>':'')+'</header><p>'+esc(n.body||'')+'</p></article>'
-      ).join('')+'</div>'
-    : '<p class="phone-empty">Nenhuma anotação no aparelho.</p>';
+  const notesHtml=(canInteract?'<div class="phone-action-bar"><button type="button" class="btn small primary" data-phone-note-new data-id="'+esc(item.id)+'" data-version="'+esc(item.version||0)+'">+ Nova nota</button></div>':'')+
+    (notes.length
+      ? '<div class="phone-notes-list">'+notes.map((n,idx)=>
+          '<article class="phone-note-card"><header><strong>'+esc(n.title||'Nota')+'</strong>'+(n.date?'<time>'+esc(n.date)+'</time>':'')+'</header><p>'+esc(n.body||'')+'</p>'+
+          (canInteract?'<div class="phone-note-actions"><button type="button" class="btn small ghost" data-phone-note-edit="'+idx+'" data-id="'+esc(item.id)+'" data-version="'+esc(item.version||0)+'">Editar</button><button type="button" class="btn small ghost danger" data-phone-note-del="'+idx+'" data-id="'+esc(item.id)+'" data-version="'+esc(item.version||0)+'">Excluir</button></div>':'')+'</article>'
+        ).join('')+'</div>'
+      : '<p class="phone-empty">Nenhuma anotação no aparelho.</p>');
 
-  const galleryHtml='<div class="phone-gallery">'+(photos.length?photos.map(thumb).join(''):'<p class="phone-empty">Nenhuma foto na galeria.</p>')+'</div>';
+  const galleryHtml=(canInteract&&photos.length<8?'<div class="phone-action-bar"><button type="button" class="btn small primary" data-phone-photo-add data-id="'+esc(item.id)+'" data-version="'+esc(item.version||0)+'">+ Adicionar foto ('+photos.length+'/8)</button></div>':'')+
+    '<div class="phone-gallery">'+(photos.length?photos.map(thumb).join(''):'<p class="phone-empty">Nenhuma foto na galeria.</p>')+'</div>';
+
+  const activeCallOverlay=activeCall&&!locked
+    ? '<div class="phone-call-overlay is-'+esc(activeCall.status)+'" data-phone-call-overlay>'+
+        '<div class="phone-call-avatar" aria-hidden="true">'+esc((activeCall.contact||'?')[0].toUpperCase())+'</div>'+
+        '<strong>'+esc(activeCall.contact)+'</strong>'+
+        '<p class="phone-call-status">'+(activeCall.status==='ringing'?'Chamando…':activeCall.status==='connected'?'🟢 Em ligação ao vivo':activeCall.status==='declined'?'Chamada recusada / Caixa postal':'Chamada encerrada')+'</p>'+
+        (activeCall.voicemail?'<blockquote class="phone-call-vm">“'+esc(activeCall.voicemail)+'”</blockquote>':'')+
+        (activeCall.status==='ringing'||activeCall.status==='connected'
+          ? '<button type="button" class="phone-hangup-btn" data-phone-call-end data-call-id="'+esc(activeCall.id)+'" data-id="'+esc(item.id)+'">Desligar</button>'
+          : '<button type="button" class="btn small" data-phone-call-dismiss>Fechar</button>')+
+      '</div>'
+    : '';
 
   const lockNotifs=notifications.length
     ? '<div class="phone-lock-notifs">'+notifications.map(n=>
@@ -150,13 +176,14 @@ export function renderImmersivePhone(item,{esc,worldClock=null,master=false}={})
       (theme==='cracked'?crackedOverlay():'')+
       '<div class="phone-statusbar"><span>'+esc(displayTime)+'</span><span class="phone-notch" aria-hidden="true"></span><span class="phone-status-right"><span>'+esc(carrier)+'</span><span class="phone-battery'+(battery<=20?' is-low':'')+'">'+battery+'%</span></span></div>'+
       lockScreen+
+      activeCallOverlay+
       '<div class="phone-os" data-phone-os '+(locked?'hidden':'')+'>'+
         '<div class="phone-screen-body">'+
           '<div data-phone-screen="messages">'+threadListHtml+'</div>'+
           '<div data-phone-screen="calls" hidden>'+callsHtml+'</div>'+
           '<div data-phone-screen="photos" hidden>'+galleryHtml+'</div>'+
           '<div data-phone-screen="notes" hidden>'+notesHtml+'</div>'+
-          '<div class="phone-viewer" data-phone-viewer hidden><button type="button" class="phone-back-btn" data-phone-back>‹ Voltar</button><img alt=""><p></p></div>'+
+          '<div class="phone-viewer" data-phone-viewer hidden><div class="phone-viewer-head"><button type="button" class="phone-back-btn" data-phone-back>‹ Voltar</button>'+(canInteract?'<button type="button" class="btn small ghost danger" data-phone-photo-del data-id="'+esc(item.id)+'" data-version="'+esc(item.version||0)+'">Remover</button>':'')+'</div><img alt=""><p></p></div>'+
         '</div>'+
         dock+
       '</div>'+
@@ -165,11 +192,65 @@ export function renderImmersivePhone(item,{esc,worldClock=null,master=false}={})
   '</section>';
 }
 
-export function handlePhoneClick(target,{onUnlock}={}) {
+export function handlePhoneClick(target,callbacks={}) {
+  const {onUnlock,onReply,onNewMessage,onPhotoAdd,onPhotoDelete,onNoteEdit,onNoteDelete,onCallStart,onCallEnd}=callbacks;
   const phone=target.closest('.reading-phone');
   if (!phone) return;
   const button=target.closest('button');
   if (!button) return;
+
+  if (button.hasAttribute('data-phone-call-dismiss')) {
+    phone.querySelector('[data-phone-call-overlay]')?.remove();
+    return;
+  }
+  if (button.hasAttribute('data-phone-call-end')) {
+    onCallEnd?.({id:button.dataset.id,callId:button.dataset.callId});
+    return;
+  }
+  if (button.hasAttribute('data-phone-dial-btn')) {
+    const input=phone.querySelector('[data-phone-dial-input]');
+    const contact=(input?.value||'').trim();
+    if (contact) onCallStart?.({id:button.dataset.id,contact});
+    else input?.focus();
+    return;
+  }
+  if (button.hasAttribute('data-phone-quick-call')) {
+    onCallStart?.({id:button.dataset.id,contact:button.dataset.phoneQuickCall});
+    return;
+  }
+  if (button.hasAttribute('data-phone-new-msg')) {
+    onNewMessage?.({id:button.dataset.id,version:Number(button.dataset.version)});
+    return;
+  }
+  if (button.hasAttribute('data-phone-reply-send')) {
+    const view=button.closest('[data-phone-thread-view]');
+    const input=view?.querySelector('[data-phone-reply-input]');
+    const text=(input?.value||'').trim();
+    if (text) onReply?.({id:button.dataset.id,version:Number(button.dataset.version),contact:button.dataset.contact,text});
+    else input?.focus();
+    return;
+  }
+  if (button.hasAttribute('data-phone-photo-add')) {
+    onPhotoAdd?.({id:button.dataset.id,version:Number(button.dataset.version)});
+    return;
+  }
+  if (button.hasAttribute('data-phone-photo-del')) {
+    const name=phone.querySelector('[data-phone-viewer] img')?.alt;
+    if (name) onPhotoDelete?.({id:button.dataset.id,version:Number(button.dataset.version),name});
+    return;
+  }
+  if (button.hasAttribute('data-phone-note-new')) {
+    onNoteEdit?.({id:button.dataset.id,version:Number(button.dataset.version),index:-1});
+    return;
+  }
+  if (button.hasAttribute('data-phone-note-edit')) {
+    onNoteEdit?.({id:button.dataset.id,version:Number(button.dataset.version),index:Number(button.dataset.phoneNoteEdit)});
+    return;
+  }
+  if (button.hasAttribute('data-phone-note-del')) {
+    onNoteDelete?.({id:button.dataset.id,version:Number(button.dataset.version),index:Number(button.dataset.phoneNoteDel)});
+    return;
+  }
 
   if (button.hasAttribute('data-phone-gm-peek')) {
     const lock=phone.querySelector('[data-phone-lock-screen]');
