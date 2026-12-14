@@ -410,3 +410,57 @@ test('arquivo recebido tarde entra na posição da mesa e não reinicia após o 
   client.sync({...snapshot,rev:3,serverTime:10000});await flush();assert.equal(offsets.length,1);
  }finally{client.dispose();AudioContext.prototype.decodeAudioData=decode;AudioContext.prototype.createBufferSource=create;}
 });
+
+test('erro 150 do YouTube tenta fallback automático para youtube-nocookie antes de exibir falha',async()=>{
+ const dock=new Element(),messages=[];
+ const control=campaignAudio(dock,()=>{},message=>messages.push(message));
+ try{
+  control.sync(row(1,track));
+  control.toggle();
+  await flush();
+  const first=players.at(-1);
+  assert.equal(first.options.host,'https://www.youtube.com');
+  assert.equal(first.options.playerVars.enablejsapi,1);
+  first.options.events.onError({data:150});
+  await flush();
+  assert.equal(first.destroyed,true);
+  const fallback=players.at(-1);
+  assert.notEqual(fallback,first);
+  assert.equal(fallback.options.host,'https://www.youtube-nocookie.com');
+  assert.equal(messages.length,0);
+  fallback.options.events.onError({data:150});
+  assert.equal(messages.length,1);
+  assert.match(messages[0],/150/);
+  assert.match(messages[0],/MP3\/OGG/);
+ }finally{control.dispose();}
+});
+
+test('trilha local MP3/OGG toca via HTML5 Audio sincronizado sem carregar YouTube',async()=>{
+ const createdAudio=[],origAudio=globalThis.Audio,origCreateUrl=URL.createObjectURL,origRevokeUrl=URL.revokeObjectURL;
+ class FakeAudio{
+  constructor(){this.paused=true;this.currentTime=0;this.volume=1;this.duration=120;this.loop=false;this.listeners=new Map();createdAudio.push(this);}
+  addEventListener(type,fn){this.listeners.set(type,fn);}
+  play(){this.paused=false;this.listeners.get('playing')?.();return Promise.resolve();}
+  pause(){this.paused=true;}
+ }
+ globalThis.Audio=FakeAudio;
+ URL.createObjectURL=()=>'blob:local-music';
+ URL.revokeObjectURL=()=>{};
+ const beforePlayers=players.length;
+ const dock=new Element();
+ const localTrack={assetId:'asset-local-1',title:'Tema Local',position:12,playing:true,changed:4000,commandId:'cmd-local-1',loop:true};
+ const client=campaignAudio(dock,async id=>{assert.equal(id,'asset-local-1');return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'audio/mpeg'}});},assert.fail);
+ try{
+  client.sync(row(1,localTrack,false,6000));
+  client.toggle();
+  await flush();await flush();
+  assert.equal(players.length,beforePlayers);
+  assert.equal(createdAudio.length,1);
+  assert.equal(createdAudio[0].src,'blob:local-music');
+  assert.equal(createdAudio[0].paused,false);
+  assert.equal(createdAudio[0].loop,true);
+  assert.ok(Math.abs(createdAudio[0].currentTime-14)<.2);
+  client.toggle();
+  assert.equal(createdAudio[0].paused,true);
+ }finally{client.dispose();globalThis.Audio=origAudio;URL.createObjectURL=origCreateUrl;URL.revokeObjectURL=origRevokeUrl;}
+});

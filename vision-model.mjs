@@ -5,8 +5,13 @@ export function normalizeVision(value={}){return {enabled:value?.enabled!==false
 export function normalizeDarkness(value={}){return {level:clamp(finite(value?.level,100),0,100),enabled:value?.enabled===true,mode:['group','teams'].includes(value?.mode)?value.mode:'individual',...(value?.teams?{teams:value.teams}:{})};}
 export function visionSector(token,grid){const vision=normalizeVision(token.vision),size=Number(token.size)||1;return {x:Number(token.x)+size/2,y:Number(token.y)+size/2,radius:vision.range/Math.max(.1,Number(grid.size)||1.5),angle:vision.angle,rotation:normalizeRotation(token.rotation),enabled:vision.enabled,base:size*.57};}
 export function visionSources(row,tokens=row.state.tokens||[],{preview=false,selected=''}={}){
- if(!row.master&&!row.characterId)return [];
  const visible=tokens.filter(token=>!token.hidden);
+ if(!row.master&&row.role==='spectator'){
+  const mode=row.state?.spectatorVision||'players';
+  if(mode==='none')return visible.filter(token=>Boolean(row.characterId&&token.characterId===row.characterId));
+  return visible.filter(token=>token.visionSource===true||Boolean(row.characterId&&token.characterId===row.characterId));
+ }
+ if(!row.master&&!row.characterId)return [];
  const darkness=row.state.table?.darkness;
  if(darkness?.mode==='teams'&&(!row.master||preview)){
   const characterId=row.master?visible.find(token=>token.id===selected)?.characterId:row.characterId;

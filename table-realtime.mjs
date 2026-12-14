@@ -34,7 +34,7 @@ export function createTableRealtime({sceneView,now=Date.now,setTimer=setInterval
   for(const client of room.clients){
    const access=accessFor(room.row,client.key);if(!access){close(client);continue;}
    const viewing=access.master&&sceneLibrary(room.row.state).scenes.some(scene=>scene.id===client.sceneId)?client.sceneId:activeSceneId(room.row.state);
-   const sees=access.master?null:playerSight(room.row.state,table,ownedCharacter(room.row.state,access)?.id);
+   const sees=access.master?null:playerSight(room.row.state,table,ownedCharacter(room.row.state,access)?.id,access);
    if(viewing===activeSceneId(room.row.state)&&(access.master||visible&&sees(raw)&&sees(token))){
     client.seen.add(preview.id);sendBytes(client,bytes);
    }else if(client.seen.delete(preview.id))send(client,{type:'tokenPreview',id:preview.id,dragId:preview.dragId,seq:preview.seq,phase:'cancel',at:now()});

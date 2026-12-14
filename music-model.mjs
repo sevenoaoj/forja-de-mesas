@@ -34,14 +34,46 @@ export function normalizeMusic(audio) {
     .filter(session=>session&&typeof session==='object').map(session=>({
       id:clean(session.id,80),name:clean(session.name,100)||'Sessão',
       tracks:uniqueEntries((Array.isArray(session.tracks)?session.tracks:[]).slice(0,100)
-        .filter(track=>track&&typeof track==='object'&&youtubeVideo(track.video)).map(track=>({
-          id:clean(track.id,80),video:youtubeVideo(track.video),
-          title:clean(track.title,100)||'Música do YouTube',tag:clean(track.tag,50),loop:track.loop===true
-        })))
+        .filter(track=>track&&typeof track==='object'&&(youtubeVideo(track.video)||clean(track.assetId,80))).map(track=>{
+          const assetId=clean(track.assetId,80);
+          return assetId
+            ? {id:clean(track.id,80),assetId,title:clean(track.title,100)||'Música local',tag:clean(track.tag,50),loop:track.loop===true}
+            : {id:clean(track.id,80),video:youtubeVideo(track.video),title:clean(track.title,100)||'Música do YouTube',tag:clean(track.tag,50),loop:track.loop===true};
+        }))
     })));
   const activeSessionId=sessions.some(session=>session.id===value.activeSessionId)
     ? value.activeSessionId:sessions[0]?.id||'';
   return {sessions,activeSessionId,...settingsFor(value)};
+}
+
+function pruneMusicAssets(audio) {
+  if (!Array.isArray(audio?.musicAssets)) return;
+  const used=new Set();
+  for (const session of audio.music?.sessions||[]) {
+    for (const track of session.tracks||[]) if (track.assetId) used.add(track.assetId);
+  }
+  if (audio.track?.assetId) used.add(audio.track.assetId);
+  if (audio.track?.previous?.assetId) used.add(audio.track.previous.assetId);
+  audio.musicAssets=audio.musicAssets.filter(asset=>asset&&used.has(asset.id));
+}
+
+export function addLocalMusicTrack(audio,asset,{sessionId='',title='',tag='',loop=false}={}) {
+  const music=normalizeMusic(audio);
+  let session=sessionId?findSession(music,sessionId):music.sessions.find(s=>s.id===music.activeSessionId)||music.sessions[0];
+  if (!session) {
+    session={id:uid(),name:'Trilha da mesa',tracks:[]};
+    music.sessions.push(session);
+    music.activeSessionId=session.id;
+  }
+  if (session.tracks.length>=100) fail(409,'Limite de 100 músicas por sessão atingido.');
+  const assets=audio.musicAssets??=[];
+  if (assets.length>=200) fail(409,'Limite de 200 arquivos de música por campanha atingido.');
+  assets.push(asset);
+  const fallbackTitle=clean((asset.name||'').replace(/\.[^.]+$/,''),100)||'Música local';
+  const track={id:uid(),assetId:asset.id,title:clean(title,100)||fallbackTitle,tag:clean(tag,50),loop:loop===true};
+  session.tracks.push(track);
+  audio.music=music;
+  return track;
 }
 
 function playerTrack(track) {
@@ -54,8 +86,8 @@ export function audioView(value,master,{includeLibrary=true}={}) {
   const audio=value||emptyAudio();
   const needed=new Set([...(audio.cues||[]).map(c=>c.sound),...normalizeSoundboard(audio).loops.map(c=>c.sound)]);
   const clips=master&&includeLibrary?audio.clips||[]:(audio.clips||[]).filter(c=>needed.has(c.id));
-  const {packs,...base}=audio;
-  return {...base,clips,soundboard:soundboardView(audio,master,includeLibrary),...(master&&includeLibrary?{packs:audio.packs||[]}:{}),...(!master?{credits:(audio.packs||[]).map(({author,license,source})=>({author,license,source}))}:{}),
+  const {packs,musicAssets,...base}=audio;
+  return {...base,clips,soundboard:soundboardView(audio,master,includeLibrary),...(master&&includeLibrary?{packs:audio.packs||[],...(Array.isArray(musicAssets)?{musicAssets}:{})}:{}),...(!master?{credits:(audio.packs||[]).map(({author,license,source})=>({author,license,source}))}:{}),
     track:master?audio.track:playerTrack(audio.track),
     music:master&&includeLibrary?normalizeMusic(audio):settingsFor(audio.music||{})};
 }
@@ -119,16 +151,22 @@ export function changeMusic(audio,action,data) {
   } else {
     const session=findSession(music,data.sessionId);
     if (action==='musicTrackSave') {
-      const video=youtubeVideo(text(data.url,'Link do YouTube',2000));
-      if (!video) fail(400,'Cole o link de um vídeo do YouTube.');
+      const id=optionalId(data.id);
+      const existing=id?findTrack(session,id):null;
       const title=text(data.title,'Nome da música',100);
       const tag=text(data.tag,'Marcador da música',50,true);
       if(data.loop!==undefined&&typeof data.loop!=='boolean')fail(400,'Repetição inválida.');
-      const id=optionalId(data.id),loop=data.loop??(id?findTrack(session,id).loop:false);
-      if (id) Object.assign(findTrack(session,id),{video,title,tag,loop});
-      else {
-        if (session.tracks.length>=100) fail(409,'Limite de 100 músicas por sessão atingido.');
-        session.tracks.push({id:uid(),video,title,tag,loop});
+      const loop=data.loop??(existing?existing.loop:false);
+      if (existing?.assetId) {
+        Object.assign(existing,{title,tag,loop});
+      } else {
+        const video=youtubeVideo(text(data.url,'Link do YouTube',2000));
+        if (!video) fail(400,'Cole o link de um vídeo do YouTube.');
+        if (existing) Object.assign(existing,{video,title,tag,loop});
+        else {
+          if (session.tracks.length>=100) fail(409,'Limite de 100 músicas por sessão atingido.');
+          session.tracks.push({id:uid(),video,title,tag,loop});
+        }
       }
     } else if (action==='musicTrackDelete') {
       findTrack(session,data.id);
@@ -143,6 +181,7 @@ export function changeMusic(audio,action,data) {
     }
   }
   audio.music=music;
+  pruneMusicAssets(audio);
   return true;
 }
 
@@ -192,7 +231,7 @@ export function musicCommand(audio,data,now=Date.now()) {
   if (data.command==='loadSaved') {
     const session=findSession(music,data.sessionId);
     const track=findTrack(session,data.id);
-    target={video:track.video,title:track.title,position:0,loop:track.loop,source:{sessionId:session.id,itemId:track.id}};
+    target={...(track.assetId?{assetId:track.assetId}:{video:track.video}),title:track.title,position:0,loop:track.loop,source:{sessionId:session.id,itemId:track.id}};
   } else if (data.command==='load') {
     const video=youtubeVideo(text(data.url,'Link do YouTube',2000));
     if (!video) fail(400,'Cole o link de um vídeo do YouTube.');
@@ -208,5 +247,6 @@ export function musicCommand(audio,data,now=Date.now()) {
   audio.track={...target,playing,stopped:data.command==='stop',changed,commandId:uid(),previous,
     fade:{start,outMs,inMs:playing&&!ended?music.fadeIn*1000:0}};
   audio.music=music;
+  pruneMusicAssets(audio);
   return audio.track;
 }

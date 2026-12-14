@@ -27,7 +27,10 @@ export function mutateChat(state, action, data, access) {
     if (access?.guest) fail(403, 'Entre na campanha e escolha um personagem.');
   }
   const own = viewerFor(state, access);
-  if (!access?.master && !own) fail(403, 'Escolha ou crie seu personagem para entrar na mesa.');
+  const spectatorNpc = access?.spectator && access.npcId
+    ? (state.characters || []).find(c => c.id === access.npcId && !c.hidden && c.characterType === 'npc') || null
+    : null;
+  if (!access?.master && !access?.spectator && !own) fail(403, 'Escolha ou crie seu personagem para entrar na mesa.');
 
   const text = typeof data?.text === 'string' ? data.text.trim() : '';
   if (!text || text.length > chatTextLimit) {
@@ -38,12 +41,25 @@ export function mutateChat(state, action, data, access) {
   if (!Object.hasOwn(chatChannels, channel)) {
     fail(400, 'Canal de mensagem inválido.');
   }
+  if (access?.spectator) {
+    if (channel === 'whisper') fail(403, 'Espectadores não podem enviar sussurros.');
+    if (channel === 'ic' && !spectatorNpc) fail(403, 'Apenas espectadores com um NPC atribuído podem falar em personagem.');
+  }
 
   let actor = 'Mestre';
   let senderCharacterId = '';
   let speakerCharacterId = '';
 
-  if (!access.master) {
+  if (access?.spectator) {
+    if (channel === 'ic' && spectatorNpc) {
+      senderCharacterId = spectatorNpc.id;
+      speakerCharacterId = spectatorNpc.id;
+      actor = spectatorNpc.name;
+    } else {
+      actor = spectatorNpc ? spectatorNpc.name : (access.spectatorName || 'Espectador');
+      if (spectatorNpc) senderCharacterId = spectatorNpc.id;
+    }
+  } else if (!access.master) {
     senderCharacterId = own.id;
     actor = own.name;
   } else if (channel === 'ic') {
@@ -92,7 +108,7 @@ export function mutateChat(state, action, data, access) {
     id: crypto.randomUUID(),
     at: Date.now(),
     channel,
-    fromRole: access.master ? 'master' : 'player',
+    fromRole: access.master ? 'master' : access.spectator ? 'spectator' : 'player',
     actor,
     text,
     ...(senderCharacterId ? {senderCharacterId} : {}),
@@ -112,13 +128,13 @@ export function mutateChat(state, action, data, access) {
 export function messageView(state, access, viewer = viewerFor(state, access)) {
   const messages = state.messages || [];
   if (access?.master) return messages.map(msg => ({...msg}));
-  const hidden = (state.characters || []).filter(character => character.hidden || outsideParty(character, viewer));
+  const hidden = (state.characters || []).filter(character => character.hidden || (!access?.spectator && outsideParty(character, viewer)));
   const ids = new Set(hidden.map(c => c.id));
   const names = new Set(hidden.map(c => normalizeActor(c.name)).filter(Boolean));
   return messages.filter(msg => {
     if (!msg || !Object.hasOwn(chatChannels, msg.channel)) return false;
     if (msg.channel === 'whisper') {
-      if (access?.guest || !viewer) return false;
+      if (access?.guest || access?.spectator || !viewer) return false;
       return msg.senderCharacterId === viewer.id || msg.targetCharacterId === viewer.id;
     }
     const authorId = msg.senderCharacterId || msg.speakerCharacterId || '';
@@ -149,7 +165,7 @@ export function validateMessages(messages) {
       !object(msg) ||
       typeof msg.id !== 'string' || !msg.id || ids.has(msg.id) ||
       !Object.hasOwn(chatChannels, msg.channel) ||
-      !['master', 'player'].includes(msg.fromRole) ||
+      !['master', 'player', 'spectator'].includes(msg.fromRole) ||
       typeof msg.actor !== 'string' || !msg.actor.trim() || msg.actor.length > 80 ||
       typeof msg.text !== 'string' || !msg.text.trim() || msg.text.length > chatTextLimit ||
       !Number.isFinite(msg.at)

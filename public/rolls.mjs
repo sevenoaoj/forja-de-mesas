@@ -105,9 +105,13 @@ export function renderFeedItems(row,{filter='all'}={}){
   }).join('');
 }
 export function renderChatComposer(row,draft={}){
-  const canSend=Boolean(row.master||!row.needsCharacter&&row.characterId);
+  const isSpectator=row.role==='spectator';
+  const canSend=Boolean(row.master||isSpectator||(!row.needsCharacter&&row.characterId));
   if(!canSend)return '';
-  const channel=Object.hasOwn(chatChannels,draft.channel)?draft.channel:'public';
+  const allowedChannels=isSpectator
+    ?(row.characterId?{public:chatChannels.public,ic:chatChannels.ic}:{public:chatChannels.public})
+    :chatChannels;
+  const channel=Object.hasOwn(allowedChannels,draft.channel)?draft.channel:'public';
   const characters=row.state?.characters||[];
   const whisperTargets=row.master
     ? characters.filter(c=>!c.hidden&&c.characterType!=='npc').map(c=>[c.id,c.name])
@@ -123,7 +127,7 @@ export function renderChatComposer(row,draft={}){
       : '<span class="roll-chat-hint">Sem destinatários disponíveis</span>')
     : '';
   const disableSubmit=channel==='whisper'&&!whisperTargets.length;
-  return '<form class="roll-chat-form" data-table-chat-form><div class="roll-chat-controls"><select name="channel" data-chat-channel aria-label="Modo da mensagem">'+Object.entries(chatChannels).map(([id,label])=>'<option value="'+esc(id)+'" '+(id===channel?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select>'+speakerOptions+targetSelect+'</div><div class="roll-chat-Compose"><input type="text" name="text" data-chat-text value="'+esc(draft.text||'')+'" maxlength="'+chatTextLimit+'" required placeholder="'+(channel==='ic'?'Fala ou ação em personagem…':channel==='whisper'?'Sussurro discreto…':'Mensagem rápida para a mesa…')+'" aria-label="Mensagem da mesa"><button type="submit" class="btn small primary" '+(disableSubmit?'disabled':'')+'>Enviar</button></div></form>';
+  return '<form class="roll-chat-form" data-table-chat-form><div class="roll-chat-controls"><select name="channel" data-chat-channel aria-label="Modo da mensagem">'+Object.entries(allowedChannels).map(([id,label])=>'<option value="'+esc(id)+'" '+(id===channel?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select>'+speakerOptions+targetSelect+'</div><div class="roll-chat-Compose"><input type="text" name="text" data-chat-text value="'+esc(draft.text||'')+'" maxlength="'+chatTextLimit+'" required placeholder="'+(channel==='ic'?'Fala ou ação em personagem…':channel==='whisper'?'Sussurro discreto…':'Mensagem rápida para a mesa…')+'" aria-label="Mensagem da mesa"><button type="submit" class="btn small primary" '+(disableSubmit?'disabled':'')+'>Enviar</button></div></form>';
 }
 export function renderFeedListMarkup(row,options={}){
   const filter=Object.hasOwn(feedFilterOptions,options.filter)?options.filter:'all';

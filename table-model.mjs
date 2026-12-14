@@ -400,13 +400,14 @@ export function normalizeTable(state) {
 // Only an explicit GM hide removes the token from player data.
 export function tokenVisible(token) {return token.hidden!==true;}
 
-export function playerSight(state,table,characterId){
+export function playerSight(state,table,characterId,access=null){
   const restricted=table.darkness.enabled&&table.darkness.mode==='teams'||table.fog.enabled&&table.fog.mode==='war';
   if(!restricted)return ()=>true;
+  if(access?.spectator&&(state.spectatorVision||'players')==='full')return ()=>true;
   const tokens=state.tokens.map(raw=>({...normalizeToken(raw,table.grid),characterId:tokenCharacterId(state,raw),visionSource:playerVisionSource(state,raw)}));
   const viewer=state.characters.find(c=>c.id===characterId);
-  const rivals=new Set(state.characters.filter(c=>outsideParty(c,viewer)).map(c=>c.id));
-  const sources=visionSources({characterId,state:{table}},tokens).filter(t=>!rivals.has(t.characterId));
+  const rivals=access?.spectator?new Set():new Set(state.characters.filter(c=>outsideParty(c,viewer)).map(c=>c.id));
+  const sources=visionSources({role:access?.spectator?'spectator':'player',characterId,state:{table,spectatorVision:state.spectatorVision||'players'}},tokens).filter(t=>!rivals.has(t.characterId));
   return token=>sources.some(source=>source.id===token.id)||tokenInVision(token,sources,table.grid,table.walls);
 }
 

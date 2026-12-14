@@ -72,7 +72,9 @@ export function renderTableRollContent(row,character,view){
  }).join('')+'</div>':'')+(custom.length?'<h3 class="vtt-roll-subtitle">Rolagens salvas</h3><div class="vtt-roll-choices">'+custom.map(roll=>rollButton(roll.name,sheetSavedRollFormula(character,roll),'data-table-sheet-roll',roll.id,row,character,view)).join('')+'</div>':'')+(!attributes.length&&!saves.length&&!skills.length&&!custom.length?'<p class="vtt-empty">Nenhum teste encontrado. Na ficha, agrupe os atributos em “Atributos” ou crie uma rolagem personalizada.</p>':'');
 }
 export function renderTableRollPanel(row,character,characters,view){
- if(!character)return '<p class="vtt-empty">Crie uma ficha para usar seus dados na mesa.</p>';
+ if(!character)return row.role==='spectator'
+  ?'<p class="vtt-empty">Modo espectador · você está acompanhando a mesa. Quando o mestre atribuir um NPC a você, os dados e ações dele aparecerão aqui.</p>'
+  :'<p class="vtt-empty">Crie uma ficha para usar seus dados na mesa.</p>';
  const options=(values,current)=>Object.entries(values).map(([id,label])=>'<option value="'+esc(id)+'" '+(id===current?'selected':'')+'>'+esc(label)+'</option>').join('');
  const masteries=character.masteries||[];
  const visibility=['public','gm'].includes(view.visibility)?view.visibility:(row.master?'gm':'public');

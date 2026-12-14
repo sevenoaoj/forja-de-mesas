@@ -315,7 +315,7 @@ function receiveTableEvent(event){
     const row={...currentView(),rev:event.rev,rollVersion:event.rollVersion,messageVersion:event.messageVersion,checkVersion:checkStamp};
     observeRolls(row);updateInvestigationAlert(current);showInvestigationReceipt(row);
     if(tableVisible()){if(!tabletop.syncScene?.(row)&&(changedScene||!tabletop.isInteracting()&&!dialog.open))render();else syncSceneOrganizer();}
-    if(event.needsCharacter!==undefined&&(event.needsCharacter!==current.needsCharacter||event.characterId!==current.characterId))refresh();
+    if(event.needsCharacter!==undefined&&(event.needsCharacter!==current.needsCharacter||event.characterId!==current.characterId||(current.role==='spectator'&&event.state?.spectatorVision!==current.state?.spectatorVision)))refresh(true);
   }else if(event.type==='tokenPreview'&&tableVisible()&&(!event.sceneId||event.sceneId===current.state.sceneId))tabletop.receiveRealtime?.(event);
   else if(event.type==='closed'){tableLive.disconnect();refresh();}
 }
@@ -355,6 +355,7 @@ async function openCampaign(access,{automatic=false}={}) {
     credentials=restored.access;
     setCurrent(restored.row);
     sheetId='';
+    if(restored.row.role==='spectator'&&page==='home')page='table';
     remember(restored.row,credentials);
     if(invitePattern.test(location.hash))history.replaceState(null,'',location.pathname+location.search);
     render();
@@ -1043,7 +1044,7 @@ function sheets(state) {
     return head(current.master?'Fichas & NPCs':'Fichas da campanha','Crie personagens, NPCs rápidos ou gerencie fichas da mesa.',
       (current.master?button('Estúdio de Fichas','sheetBuilder','small ghost'):button('Modelos salvos','sheetTemplates','small ghost'))+
       (current.master?button('Grupos','partyRoster','small ghost')+button('Tema','campaignSheetTheme','small ghost')+(state.characters.some(c=>c.masteries?.length)?button('Renovar maestrias','sheetMasteryRefresh','small ghost'):''):'')+
-      (current.master?button('Novo NPC','npcStudio','primary','plus')+button('Nova ficha','character','small','plus'):button('Minha ficha','character','primary','plus')))+
+      (current.master?button('Novo NPC','npcStudio','primary','plus')+button('Nova ficha','character','small','plus'):current.role==='spectator'?'':button('Minha ficha','character','primary','plus')))+
       filterBar+'<div data-sheets-grid>'+characterCards(filtered)+'</div>';
   }
   sheetMosaic.sync(state,character,current.id+'/'+character.id+'/'+Boolean(current.master));
@@ -1238,13 +1239,17 @@ function render() {
   if (sheetId&&!current.master&&!state.characters.some(character=>character.id===sheetId&&character.access==='full')) sheetId='';
   $('#campaign-name').textContent = state.name;
   const ci=$('#campaign-icon');if(ci)ci.innerHTML=campaignIconMarkup(state.icon);
-  $('#profile').innerHTML = current.master ? 'Mestre da mesa<small>'+'Campanha ativa'+'</small>' : esc(state.characters.find(character=>character.id===current.characterId)?.name||'Jogador')+'<small>'+(current.needsCharacter?'Escolha seu personagem':'Personagem vinculado')+'</small>';
+  $('#profile').innerHTML = current.master
+    ? 'Mestre da mesa<small>Campanha ativa</small>'
+    : current.role==='spectator'
+      ? '👁 '+esc(state.characters.find(character=>character.id===current.characterId)?.name||current.spectatorName||'Espectador')+'<small>'+(current.characterId?'Espectador · controlando NPC':'Modo espectador')+' · <button type="button" class="link-inline" data-act="spectatorRename">apelido</button></small>'
+      : esc(state.characters.find(character=>character.id===current.characterId)?.name||'Jogador')+'<small>'+(current.needsCharacter?'Escolha seu personagem':'Personagem vinculado')+'</small>';
   $('#breadcrumb').textContent = !current.master&&page==='sheets'?'Minha ficha':pages[page][0];
   updateSceneStatusPill();
   $('#navigation').innerHTML=navigationGroups()+'<button type="button" class="nav-btn nav-more" data-act="navigationMenu" aria-haspopup="dialog">'+svg('menu')+'<span class="nav-mobile-text">Menu</span></button>';
   $('#header-actions').innerHTML = current.master
     ? button('Pedir teste','checkCompose','small ghost')+button('Narrar','narrationCompose','small ghost')+button('Cinemáticas','cinematicDesk','small ghost')+button('Convidar','invite','small primary','invite')
-    : (!current.needsCharacter&&current.characterId&&page==='table'?button('Ficha rápida','quickSheetSelf','small','sheets'):'');
+    : (current.role==='spectator'?button('👁 '+(current.spectatorName&&current.spectatorName!=='Espectador'?current.spectatorName:'Definir apelido'),'spectatorRename','small ghost'):'')+(!current.needsCharacter&&current.characterId&&page==='table'?button('Ficha rápida','quickSheetSelf','small','sheets'):'');
   const inCanvas=page==='shield'&&gmView.prepTab==='note'&&gmView.vaultMode==='canvas';
 
   const focusHandle=document.activeElement?.closest('[data-vault-move],[data-size]');
@@ -1715,13 +1720,41 @@ function editMusicTrack(key) {
   if (!session) return;
   const track=session.tracks.find(track=>track.id===id);
   if (id&&!track) return;
+  const sourceFields=track
+    ? (track.assetId
+      ? '<p class="hint">Arquivo de áudio local (MP3/OGG/WAV). Edite o nome, etiqueta ou repetição abaixo.</p>'
+      : input('url','Link do YouTube','https://www.youtube.com/watch?v='+track.video,'text','required maxlength="2000" autocomplete="off"'))
+    : '<div class="form-grid" style="margin-bottom:.65rem">'+
+        '<label class="check"><input type="radio" name="musicSource" value="youtube" checked data-music-source> ▶ Link do YouTube</label>'+
+        '<label class="check"><input type="radio" name="musicSource" value="file" data-music-source> 📁 Arquivo MP3/OGG (até 25 MB)</label>'+
+      '</div>'+
+      '<div data-music-youtube-field>'+input('url','Link do YouTube','','text','required maxlength="2000" autocomplete="off"')+'</div>'+
+      '<div data-music-file-field hidden><label>Arquivo de áudio (MP3, OGG, WAV, M4A)<input type="file" name="audioFile" accept="audio/mpeg,audio/ogg,audio/wav,audio/mp4,audio/aac,audio/webm,audio/flac,.mp3,.ogg,.wav,.m4a,.aac,.webm,.flac"></label><p class="hint">Toca diretamente pelo servidor sem bloqueios do YouTube (erro 150).</p></div>';
   modal(track?'Editar música':'Adicionar música',
     '<input type="hidden" name="sessionId" value="'+esc(sessionId)+'"><input type="hidden" name="id" value="'+esc(id)+'">'+
-    input('url','Link do YouTube',track?'https://www.youtube.com/watch?v='+track.video:'','text','required maxlength="2000" autocomplete="off"')+
+    sourceFields+
     input('title','Nome na sessão',track?.title,'text','required maxlength="100" autocomplete="off"')+
     input('tag','Etiqueta (opcional)',track?.tag,'text','maxlength="50" autocomplete="off"')+
     '<label class="check"><input type="checkbox" name="loop" '+(track?.loop?'checked':'')+'> Repetir esta música ao terminar</label>'+
     submit(track?'Salvar música':'Adicionar ao repertório'),'musicTrack');
+  if (!track) {
+    const form=$('#modal-form');
+    const ytWrap=$('[data-music-youtube-field]',form),fileWrap=$('[data-music-file-field]',form);
+    const urlInput=$('[name=url]',form),fileInput=$('[name=audioFile]',form),titleInput=$('[name=title]',form);
+    const syncSource=()=>{
+      const isFile=form.elements.musicSource?.value==='file';
+      if (ytWrap) ytWrap.hidden=isFile;
+      if (fileWrap) fileWrap.hidden=!isFile;
+      if (urlInput) urlInput.required=!isFile;
+      if (fileInput) fileInput.required=isFile;
+    };
+    form?.addEventListener('change',e=>{
+      if (e.target.matches('[data-music-source]')) syncSource();
+      if (e.target===fileInput&&fileInput.files?.[0]&&titleInput&&!titleInput.value.trim()) {
+        titleInput.value=fileInput.files[0].name.replace(/\.[^.]+$/,'').slice(0,100);
+      }
+    });
+  }
 }
 
 function musicItemKey(key) {
@@ -2424,15 +2457,37 @@ const handlers = {
     }
     const address=origins[0]||inviteOrigin(read('forja.inviteOrigin'))||'';
     const url=address ? address+'/#mesa='+current.id+'.'+current.invite : '';
+    const specKey=current.state.spectatorInvite||'';
+    const specUrl=address && specKey ? address+'/#mesa='+current.id+'.'+specKey : '';
+    const specVision=current.state.spectatorVision||'players';
+    const npcs=(current.state.characters||[]).filter(c=>c.characterType==='npc');
+    const spectators=current.state.spectators||[];
     const originOptions=origins.length>1
       ? select('inviteOrigin','Endereços detectados',Object.fromEntries(origins.map(origin=>[origin,origin])),origins[0]) : '';
-    modal('Convidar jogadores','<div class="stack"><p class="muted">Quem tiver este link pode entrar como jogador, escolher ou criar um personagem e consultar os materiais da campanha.</p>'+
+    const spectatorList=spectators.length
+      ? '<ul class="spectator-list">'+spectators.map(s=>
+          '<li class="spectator-row"><div><strong>👁 '+esc(s.name||'Espectador')+'</strong><small class="muted">'+(s.npcId?'Controlando NPC':'Apenas assistindo')+'</small></div><div class="spectator-row-controls"><select data-spectator-npc="'+esc(s.id)+'" aria-label="Atribuir NPC para '+esc(s.name||'Espectador')+'"><option value="">Apenas observar</option>'+npcs.map(n=>'<option value="'+esc(n.id)+'" '+(s.npcId===n.id?'selected':'')+'>'+esc(n.name)+(n.hidden?' (oculto)':'')+'</option>').join('')+'</select><button type="button" class="btn small danger ghost" data-act="spectatorRemove" data-id="'+esc(s.id)+'" title="Remover acesso deste espectador">✕</button></div></li>'
+        ).join('')+'</ul>'
+      : '<p class="muted" style="font-size:12px;margin:4px 0 0">Nenhum espectador entrou na mesa ainda. Assim que entrarem pelo link abaixo, eles aparecem aqui para você atribuir um NPC se quiser.</p>';
+    const spectatorBlock='<div class="invite-section"><h3>👁 Convidar como Espectador</h3><p class="muted">Espectadores acompanham a mesa, chat público, áudio e cinemáticas sem precisar criar ficha. Você pode atribuir um NPC para qualquer espectador quando quiser.</p>'+
+      (specKey
+        ? input('spectatorInvite','Link de espectador',specUrl,'text','readonly')+
+          '<div class="actions">'+button('Copiar link de espectador','copySpectator','primary small','invite')+button('Regenerar link','spectatorInviteRotate','small ghost')+button('Desativar','spectatorInviteOff','small danger ghost')+'</div>'
+        : '<div class="actions">'+button('Ativar link de espectador','spectatorInviteOn','small','plus')+'</div>')+
+      '<label style="margin-top:8px">Visão dos espectadores na escuridão / névoa<select data-spectator-vision>'+
+        [['players','Visão compartilhada dos jogadores (padrão)'],['full','Mapa completo (sem tokens ocultos)'],['none','Apenas visão do NPC atribuído']].map(([k,l])=>'<option value="'+k+'" '+(specVision===k?'selected':'')+'>'+l+'</option>').join('')+
+      '</select></label>'+
+      '<div class="spectator-roster"><h4>Espectadores na campanha ('+spectators.length+')</h4>'+spectatorList+'</div></div>';
+    modal('Convidar para a mesa','<div class="stack">'+
       (message?'<p class="muted">'+esc(message)+'</p>':'')+originOptions+
       input('inviteAddress','Endereço de acesso à mesa',address,'url','placeholder="https://mesa.example.com" autocomplete="off"')+
-      '<p class="muted">Para jogar pela internet, use o endereço público do seu servidor. Na rede local, use o IP do PC com a porta. Compartilhe o convite completo abaixo.</p>'+
-      input('invite','Link de convite',url,'text','readonly')+
-      '<div>'+button('Copiar convite','copy','primary','invite')+'</div></div>');
+      '<div class="invite-section"><h3>🎲 Convidar Jogadores</h3><p class="muted">Quem tiver este link pode entrar como jogador, escolher ou criar um personagem e consultar os materiais da campanha.</p>'+
+      input('invite','Link de jogador',url,'text','readonly')+
+      '<div class="actions">'+button('Copiar convite de jogador','copy','primary small','invite')+'</div></div>'+
+      spectatorBlock+'</div>');
     $('[data-act=copy]',dialog).disabled=!url;
+    const copySpec=$('[data-act=copySpectator]',dialog);
+    if(copySpec)copySpec.disabled=!specUrl;
   },
   async copy() {
     const field = $('[name=invite]',dialog);
@@ -2440,10 +2495,28 @@ const handlers = {
     field.select();
     if (navigator.clipboard && window.isSecureContext) {
       await navigator.clipboard.writeText(field.value);
-      toast('Convite copiado.');
+      toast('Convite de jogador copiado.');
     } else {
       toast('Link selecionado. Toque e segure para copiar, ou use Ctrl+C.');
     }
+  },
+  async copySpectator() {
+    const field = $('[name=spectatorInvite]',dialog);
+    if (!field?.value) return toast('Ative o convite de espectador e informe um endereço válido.');
+    field.select();
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(field.value);
+      toast('Convite de espectador copiado.');
+    } else {
+      toast('Link selecionado. Toque e segure para copiar, ou use Ctrl+C.');
+    }
+  },
+  async spectatorInviteOn() { await action('spectatorInvite',{enabled:true}); handlers.invite(); },
+  async spectatorInviteRotate() { await action('spectatorInvite',{rotate:true}); toast('Novo link de espectador gerado.'); handlers.invite(); },
+  async spectatorInviteOff() { await action('spectatorInvite',{enabled:false}); toast('Convite de espectador desativado.'); handlers.invite(); },
+  async spectatorRemove(id) { await action('spectatorRemove',{memberId:id}); toast('Acesso de espectador removido.'); handlers.invite(); },
+  spectatorRename() {
+    modal('Seu apelido de espectador',input('name','Como aparecer para o mestre e no chat',current.spectatorName||'Espectador','text','required maxlength="40"')+submit('Salvar apelido'),'spectatorName');
   },
   dndCreate() {openDndCreation();},
   dndUniversal() {editCharacter('');},
@@ -3136,7 +3209,34 @@ const forms = {
   async notes(data){const id=current.id;await action('notes',data);clearGmNoteDraft(id);if(page==='shield'&&current.id===id)render();},
   musicSession:data=>action('musicSessionSave',data),
   musicSessionDelete:data=>action('musicSessionDelete',data),
-  musicTrack:data=>action('musicTrackSave',{...data,loop:data.loop==='on'}),
+  async musicTrack(data,form) {
+    if (!data.id&&data.musicSource==='file') {
+      const file=form?.elements?.audioFile?.files?.[0];
+      if (!file?.size) throw new Error('Selecione um arquivo de áudio (MP3, OGG, WAV ou M4A).');
+      if (file.size>25*1024*1024) throw new Error('Use um arquivo de música de até 25 MB.');
+      const ext=(file.name.split('.').pop()||'').toLowerCase();
+      const guessed={mp3:'audio/mpeg',ogg:'audio/ogg',wav:'audio/wav',m4a:'audio/mp4',aac:'audio/aac',webm:'audio/webm',flac:'audio/flac'}[ext];
+      const type=file.type||guessed||'audio/mpeg';
+      const access=credentials;
+      const response=await request('/'+access.id+'/music',{
+        method:'POST',
+        headers:{
+          'Content-Type':type,
+          'X-File-Name':encodeURIComponent(file.name),
+          'X-Music-Session':encodeURIComponent(data.sessionId||''),
+          'X-Music-Title':encodeURIComponent(data.title||''),
+          'X-Music-Tag':encodeURIComponent(data.tag||''),
+          'X-Music-Loop':data.loop==='on'?'1':'0'
+        },
+        body:file
+      },access);
+      const row=await response.json();
+      if (credentials===access&&row.rev>=current.rev) {setCurrent(row);render();}
+      toast('Música adicionada ao repertório.');
+      return row;
+    }
+    return action('musicTrackSave',{...data,loop:data.loop==='on'});
+  },
   musicTrackDelete:data=>action('musicTrackDelete',data),
   musicSettings:data=>action('musicSettings',{fadeIn:Number(data.fadeIn),fadeOut:Number(data.fadeOut),volume:Number(data.volume)}),
   track(data) {
@@ -3181,6 +3281,7 @@ const forms = {
   partySave:async data=>{data.emblem=await readEmblem(data,current.state.parties?.find(g=>g.id===data.id)?.emblem);await action('partySave',data);handlers.partyRoster();},
   partyDelete:async data=>{await action('partyDelete',data);handlers.partyRoster();},
   characterParty:data=>action('characterParty',{id:data.id,party:data.party,revealed:!!data.party&&data.revealed==='on'}),
+  spectatorName:data=>action('spectatorName',{name:data.name}),
   characterType:data=>action('characterType',{id:data.id,characterType:data.characterType}),
   async character(data) {
     const existing=current.state.characters.find(item=>item.id===data.id);
@@ -3610,9 +3711,18 @@ main.addEventListener('input',event=>{
 function updateInviteAddress() {
   const address=inviteOrigin($('[name=inviteAddress]',dialog)?.value);
   const field=$('[name=invite]',dialog);
-  if (!field) return;
-  field.value=address ? address+'/#mesa='+current.id+'.'+current.invite : '';
-  $('[data-act=copy]',dialog).disabled=!address;
+  if (field) {
+    field.value=address ? address+'/#mesa='+current.id+'.'+current.invite : '';
+    const copyBtn=$('[data-act=copy]',dialog);
+    if(copyBtn)copyBtn.disabled=!address;
+  }
+  const specField=$('[name=spectatorInvite]',dialog);
+  const specKey=current.state?.spectatorInvite||'';
+  if (specField) {
+    specField.value=address && specKey ? address+'/#mesa='+current.id+'.'+specKey : '';
+    const copySpec=$('[data-act=copySpectator]',dialog);
+    if(copySpec)copySpec.disabled=!(address&&specKey);
+  }
   if (address) localStorage.setItem('forja.inviteOrigin',JSON.stringify(address));
 }
 
@@ -3627,11 +3737,22 @@ dialog.addEventListener('input',event=>{
   if (event.target.name==='inviteAddress') updateInviteAddress();
 });
 
-dialog.addEventListener('change',event=>{
+dialog.addEventListener('change',async event=>{
   const narrationForm=event.target.closest('[data-form=narration]');if(narrationForm)updateNarrationComposer(narrationForm,{preset:event.target.name==='preset'});
   if (event.target.name==='inviteOrigin') {
     $('[name=inviteAddress]',dialog).value=event.target.value;
     updateInviteAddress();
+  }
+  if (event.target.matches('[data-spectator-vision]')) {
+    try { await action('spectatorVision',{mode:event.target.value}); toast('Visão dos espectadores atualizada.'); }
+    catch(error){ toast(error.message); }
+  }
+  if (event.target.matches('[data-spectator-npc]')) {
+    try {
+      await action('spectatorAssignNpc',{memberId:event.target.dataset.spectatorNpc,npcId:event.target.value});
+      toast(event.target.value?'NPC atribuído ao espectador.':'Espectador voltou ao modo observação.');
+      handlers.invite();
+    } catch(error){ toast(error.message); }
   }
 });
 

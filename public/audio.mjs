@@ -50,6 +50,13 @@ export function campaignAudio(dock,fetchClip,report,control) {
   let localEntry;
   let player;
   let playerReady=false;
+  let useNoCookie=false;
+  let noCookieTriedVideo=null;
+  let localAudio=null;
+  let localAudioAsset=null;
+  let localAudioUrl=null;
+  let localAudioLoading=null;
+  let localAudioReady=false;
   let visibility;
   let playerVisible=typeof IntersectionObserver==='undefined';
   let preparing;
@@ -204,23 +211,83 @@ export function campaignAudio(dock,fetchClip,report,control) {
     }
   }
 
+  function applyIframePolicy(iframe) {
+    if (!iframe) return;
+    iframe.referrerPolicy='strict-origin-when-cross-origin';
+    iframe.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';
+    iframe.title='YouTube — áudio compartilhado da mesa';
+  }
+
+  function ensureLocalAudio() {
+    if (localAudio) return localAudio;
+    if (typeof Audio==='undefined'&&typeof document==='undefined') return null;
+    localAudio=typeof Audio!=='undefined'?new Audio():document.createElement('audio');
+    localAudio.preload='auto';
+    localAudio.addEventListener?.('playing',()=>{
+      playbackStarted=true;
+      if (localEntry?.assetId===localAudioAsset&&localEntry.playingAt===null) localEntry.playingAt=performance.now();
+      blocked=false;applyMusicVolume();status();reconcile();
+    });
+    localAudio.addEventListener?.('loadedmetadata',()=>{localAudioReady=true;reconcile();});
+    localAudio.addEventListener?.('ended',()=>{
+      const track=currentTrack();
+      const pending=latest?.state.audio?.track;
+      if (!track?.assetId||!track.playing||pending?.commandId!==track.commandId) return;
+      if (track.loop&&Number.isFinite(localAudio.duration)&&localAudio.duration>0) {
+        localAudio.currentTime=0;
+        localAudio.play?.()?.catch?.(()=>{blocked=true;status();});
+        return;
+      }
+      if (latest?.master&&endedCommand!==track.commandId) {
+        endedCommand=track.commandId;
+        control?.(track.loop?'ended':'stop',{expectedCommandId:track.commandId})?.catch(error=>{if(error.status!==409)report(error.message);});
+      }
+    });
+    localAudio.addEventListener?.('error',()=>{
+      if (!localAudioAsset) return;
+      failure='Não foi possível reproduzir o arquivo de música local.';
+      blocked=true;status();report(failure);
+    });
+    return localAudio;
+  }
+
+  function stopLocalAudio({release=false}={}) {
+    if (localAudio) {
+      try {localAudio.pause();} catch {}
+      if (release) {try {localAudio.removeAttribute?.('src');localAudio.src='';} catch {}}
+    }
+    if (release) {
+      if (localAudioUrl) {try {URL.revokeObjectURL(localAudioUrl);} catch {}}
+      localAudioUrl=null;localAudioAsset=null;localAudioLoading=null;localAudioReady=false;
+    }
+  }
+
   function applyMusicVolume() {
     clearTimeout(volumeTimer);
-    if (!playerReady) return;
     const pending=latest?.state.audio?.track;
+    const track=currentTrack();
+    const isLocal=Boolean(track?.assetId&&localAudio&&localAudioAsset===track.assetId);
+    if (!playerReady&&!isLocal) return;
     const now=serverNow();
     const sharedVolume=latest?.state.audio?.music?.volume??100;
-    const entryGain=localEntry?.video===loadedVideo
+    const entryMatches=isLocal?localEntry?.assetId===localAudioAsset:localEntry?.video===loadedVideo;
+    const entryGain=entryMatches
       ? localEntry.playingAt===null?0:Math.min(1,(performance.now()-localEntry.playingAt)/200)
       : 1;
-    const value=enabled?Math.round(musicVolume*sharedVolume/100*musicGain(pending,now)*entryGain):0;
-    if (value!==appliedVolume) {
-      player.setVolume(value);
-      appliedVolume=value;
+    const rawGain=enabled?Math.max(0,Math.min(1,(musicVolume/100)*(sharedVolume/100)*musicGain(pending,now)*entryGain)):0;
+    if (isLocal) {
+      localAudio.volume=rawGain;
+      if (playerReady&&appliedVolume!==0) {player.setVolume(0);appliedVolume=0;}
+    } else if (playerReady) {
+      const value=Math.round(rawGain*100);
+      if (value!==appliedVolume) {
+        player.setVolume(value);
+        appliedVolume=value;
+      }
     }
     const fade=pending?.fade;
     const canonicalFade=fade&&now<pending.changed+fade.inMs;
-    const entryFade=localEntry?.playingAt!==null&&entryGain<1;
+    const entryFade=entryMatches&&localEntry?.playingAt!==null&&entryGain<1;
     if (enabled&&(canonicalFade||entryFade)) {
       const delay=entryFade?25:now<fade.start?Math.min(250,fade.start-now):50;
       volumeTimer=setTimeout(applyMusicVolume,Math.max(10,delay));
@@ -238,7 +305,7 @@ export function campaignAudio(dock,fetchClip,report,control) {
         : 'Ative o áudio para ouvir a trilha e os efeitos compartilhados da mesa.');
     }
     dock.hidden=!audioPage||!latest?.id||!displayed;
-    frameSlot.hidden=!enabled;
+    frameSlot.hidden=!enabled||Boolean(displayed?.assetId);
     dock.classList.toggle('audience',!latest?.master);
     const workspace=document.querySelector('.workspace');
     const controlsVisible=Boolean(latest?.id&&!latest?.needsCharacter);
@@ -260,13 +327,16 @@ export function campaignAudio(dock,fetchClip,report,control) {
     }
     const playerStatus=dock.querySelector('[data-player-status]');
     if (playerStatus) {
-      playerStatus.textContent=failure||(enabled&&displayed&&!playerReady?'Carregando player do YouTube…':'');
+      const loadingText=displayed?.assetId
+        ? (!localAudioReady?'Carregando música local…':'')
+        : (!playerReady?'Carregando player do YouTube…':'');
+      playerStatus.textContent=failure||(enabled&&displayed?loadingText:'');
       playerStatus.hidden=!playerStatus.textContent;
     }
     dock.querySelector('[data-track-title]').textContent=latest?.master?(displayed?.title||'Áudio da mesa'):'Trilha da mesa';
     const sourceLink=dock.querySelector('[data-youtube-link]');
-    sourceLink.hidden=!latest?.master;
-    sourceLink.href=latest?.master&&track?'https://www.youtube.com/watch?v='+track.video:'#';
+    sourceLink.hidden=!latest?.master||!track?.video;
+    sourceLink.href=latest?.master&&track?.video?'https://www.youtube.com/watch?v='+track.video:'#';
     const localButton=dock.querySelector('[data-act=audioToggle]');
     if (localButton) {
       const label=enabled&&!blocked?'Silenciar nesta aba':'Ativar áudio';
@@ -286,7 +356,8 @@ export function campaignAudio(dock,fetchClip,report,control) {
   }
 
   async function preparePlayer() {
-    if (player||preparing||playerFailed||!enabled||!latest?.state.audio?.track) return preparing;
+    const targetVideo=currentTrack()?.video||latest?.state.audio?.track?.video;
+    if (player||preparing||playerFailed||!enabled||!targetVideo) return preparing;
     const active=generation;
     const attemptId=++playerAttempt;
     const currentAttempt=()=>active===generation&&attemptId===playerAttempt;
@@ -295,18 +366,17 @@ export function campaignAudio(dock,fetchClip,report,control) {
       const host=document.createElement('div');
       frameSlot.replaceChildren(host);
       player=new YT.Player(host,{
-        videoId:currentTrack()?.video||latest.state.audio.track.video,
+        host:useNoCookie?'https://www.youtube-nocookie.com':'https://www.youtube.com',
+        videoId:targetVideo,
         width:'100%',height:'100%',
-        playerVars:{origin:location.origin,playsinline:1,controls:0,disablekb:1,autoplay:0},
+        playerVars:{origin:location.origin,enablejsapi:1,playsinline:1,controls:0,disablekb:1,autoplay:0},
         events:{
           onReady(event) {
             if (!currentAttempt()) return;
             clearTimeout(readyTimeout);
             player=event.target;playerReady=true;playerFailed=false;failure='';loadedVideo=null;
             const iframe=player.getIframe();
-            iframe.referrerPolicy='strict-origin-when-cross-origin';
-            iframe.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';
-            iframe.title='YouTube — áudio compartilhado da mesa';
+            applyIframePolicy(iframe);
             if (typeof IntersectionObserver!=='undefined') {
               visibility?.disconnect();
               playerVisible=false;
@@ -338,7 +408,7 @@ export function campaignAudio(dock,fetchClip,report,control) {
             }
             const track=currentTrack();
             const pending=latest?.state.audio?.track;
-            if(event.data===0&&track?.playing&&pending?.commandId===track.commandId){
+            if(event.data===0&&track?.playing&&track.video&&pending?.commandId===track.commandId){
               const url=player.getVideoUrl?.();if(url&&youtubeVideo(url)!==track.video)return;
               const duration=track.duration||videoDuration(track);
               if(track.loop&&Number.isFinite(duration)&&duration>0){reconcile();return;}
@@ -351,19 +421,29 @@ export function campaignAudio(dock,fetchClip,report,control) {
           onError(event) {
             if (!currentAttempt()) return;
             clearTimeout(readyTimeout);
+            const activeVideo=currentTrack()?.video||latest?.state.audio?.track?.video||loadedVideo;
+            if ([101,150].includes(event.data)&&!useNoCookie&&activeVideo&&noCookieTriedVideo!==activeVideo) {
+              noCookieTriedVideo=activeVideo;useNoCookie=true;playerAttempt++;
+              visibility?.disconnect();playerVisible=typeof IntersectionObserver==='undefined';
+              try {player?.destroy();} catch {}
+              player=null;playerReady=false;playerFailed=false;preparing=null;loadedVideo=null;appliedCommand=null;appliedPlaying=undefined;failure='';
+              preparePlayer();status();
+              return;
+            }
             playerFailed=!playerReady;
             failure={
               2:'O YouTube recusou o identificador do vídeo (erro 2).',
               5:'O YouTube não conseguiu reproduzir este vídeo no navegador (erro 5).',
               100:'Este vídeo foi removido ou está privado (erro 100).',
-              101:'Este vídeo não permite reprodução incorporada (erro 101).',
-              150:'Este vídeo não permite reprodução incorporada (erro 150).',
-              153:'O YouTube recusou a identificação do player (erro 153).'
+              101:'Este vídeo não permite reprodução incorporada (erro 101). Se o erro persistir, envie o áudio em MP3/OGG na biblioteca de músicas.',
+              150:'Este vídeo não permite reprodução incorporada (erro 150). Se o erro persistir, envie o áudio em MP3/OGG na biblioteca de músicas.',
+              153:'O YouTube recusou a identificação do player (erro 153). Tente recarregar ou enviar o áudio em MP3/OGG na biblioteca de músicas.'
             }[event.data]||'O YouTube não conseguiu carregar o vídeo (erro '+event.data+').';
             blocked=true;status();report(failure);
           }
         }
       });
+      applyIframePolicy(player.getIframe?.()||frameSlot.querySelector?.('iframe'));
       if (!playerReady) readyTimeout=setTimeout(()=>{
         if (!currentAttempt()||playerReady) return;
         playerFailed=true;blocked=true;
@@ -383,6 +463,62 @@ export function campaignAudio(dock,fetchClip,report,control) {
     const url=player.getVideoUrl?.();if(url&&youtubeVideo(url)!==track.video)return 0;
     const duration=player.getDuration?.();return Number.isFinite(duration)&&duration>0?duration:0;
   }
+  function reconcileLocalAudio(track,pending,now) {
+    if (loadedVideo&&playerReady) {try {player.pauseVideo();} catch {} loadedVideo=null;}
+    const el=ensureLocalAudio();
+    if (!el) return;
+    if (localAudioAsset!==track.assetId) {
+      if (localAudioLoading===track.assetId) return;
+      stopLocalAudio({release:true});
+      localAudioAsset=track.assetId;localAudioLoading=track.assetId;localAudioReady=false;
+      localEntry={assetId:track.assetId,playingAt:null};blocked=false;failure='';
+      const activeGen=generation,assetId=track.assetId;
+      fetchClip(assetId).then(response=>response.blob()).then(blob=>{
+        if (generation!==activeGen||localAudioAsset!==assetId) return;
+        localAudioUrl=URL.createObjectURL(blob);
+        el.src=localAudioUrl;
+        el.loop=Boolean(track.loop);
+        localAudioLoading=null;localAudioReady=true;
+        reconcile();
+      }).catch(error=>{
+        if (generation!==activeGen||localAudioAsset!==assetId) return;
+        localAudioLoading=null;failure=error.message||'Não foi possível carregar a música local.';
+        blocked=true;status();report(failure);
+      });
+      status();
+      return;
+    }
+    if (localAudioLoading) return;
+    const localDuration=Number.isFinite(el.duration)&&el.duration>0?el.duration:0;
+    if (latest?.master&&track.commandId===pending?.commandId&&durationReported!==track.commandId&&localDuration>0&&localDuration<=86400&&control) {
+      const commandId=track.commandId;durationReported=commandId;
+      control('duration',{duration:localDuration,expectedCommandId:commandId})?.catch(error=>{if(durationReported===commandId)durationReported=null;if(error.status!==409)report(error.message);});
+    }
+    el.loop=Boolean(track.loop);
+    const timing=track.loop&&!track.duration&&localDuration>0?{...track,duration:localDuration}:track;
+    const expected=elapsed(timing,now);
+    const command=track.commandId||String(track.changed);
+    const changed=appliedCommand!==command;
+    if (changed||(Math.abs((el.currentTime||0)-expected)>1.5&&performance.now()-lastSeek>2000)) {
+      try {el.currentTime=expected;} catch {}
+      lastSeek=performance.now();
+    }
+    applyMusicVolume();
+    if (track.playing) {
+      if (el.paused&&!blocked) {
+        const playResult=el.play?.();
+        if (playResult?.catch) playResult.catch(()=>{blocked=true;status();});
+      }
+      if (!el.paused&&localEntry?.assetId===track.assetId&&localEntry.playingAt===null) {
+        localEntry.playingAt=performance.now();
+        applyMusicVolume();
+      }
+    } else if (!el.paused) {
+      el.pause();
+    }
+    appliedCommand=command;appliedPlaying=track.playing;
+  }
+
   function reconcile() {
     clearTimeout(transitionTimer);
     const pending=latest?.state.audio?.track;
@@ -391,6 +527,17 @@ export function campaignAudio(dock,fetchClip,report,control) {
     const track=effectiveTrack(pending,now);
     status();
     if (!enabled) return;
+    if (!track) {
+      if (loadedVideo&&playerReady) player.stopVideo();
+      stopLocalAudio();
+      loadedVideo=null;appliedCommand=null;appliedPlaying=undefined;localEntry=null;
+      return;
+    }
+    if (track.assetId) {
+      reconcileLocalAudio(track,pending,now);
+      return;
+    }
+    stopLocalAudio();
     if (!playerReady) {preparePlayer();return;}
     applyMusicVolume();
     if(track&&latest?.master&&track.commandId===pending?.commandId&&loadedVideo===track.video&&durationReported!==track.commandId&&player.getPlayerState()===1&&control){
@@ -399,11 +546,6 @@ export function campaignAudio(dock,fetchClip,report,control) {
         const commandId=track.commandId;durationReported=commandId;
         control('duration',{duration,expectedCommandId:commandId})?.catch(error=>{if(durationReported===commandId)durationReported=null;if(error.status!==409)report(error.message);});
       }
-    }
-    if (!track) {
-      if (loadedVideo) player.stopVideo();
-      loadedVideo=null;appliedCommand=null;appliedPlaying=undefined;localEntry=null;
-      return;
     }
     const canPlay=playerVisible||playbackStarted;
     const localDuration=videoDuration(track);
@@ -453,6 +595,7 @@ export function campaignAudio(dock,fetchClip,report,control) {
       playbackStarted=false;
       campaign=row.id;seen=new Set();generation++;decoded.clear();stopEffects();lastStopVersion=undefined;
       clearTimeout(readyTimeout);clearTimeout(volumeTimer);appliedVolume=undefined;playerFailed=false;failure='';localEntry=null;
+      useNoCookie=false;noCookieTriedVideo=null;stopLocalAudio({release:true});
       visibility?.disconnect();playerVisible=typeof IntersectionObserver==='undefined';
       player?.destroy();player=null;playerReady=false;preparing=null;loadedVideo=null;appliedCommand=null;appliedPlaying=undefined;
     }
@@ -480,7 +623,7 @@ export function campaignAudio(dock,fetchClip,report,control) {
     syncAmbient(ambient){if(latest&&enabled)syncLoops({...latest.state.audio,ambient});},
     dispose() {
       clearTimeout(transitionTimer);clearTimeout(readyTimeout);clearTimeout(volumeTimer);
-      generation++;stopEffects();visibility?.disconnect();player?.destroy();decoded.clear();
+      generation++;stopEffects();stopLocalAudio({release:true});visibility?.disconnect();player?.destroy();decoded.clear();
     },
     async preview(id){
       if(!latest?.master)throw new Error('A pré-escuta é exclusiva do mestre.');
@@ -507,10 +650,14 @@ export function campaignAudio(dock,fetchClip,report,control) {
         }
         if (graph()) context.resume().catch(()=>{blocked=true;status();});
         applyMusicVolume();
-        if (playerReady&&playerVisible&&currentTrack()?.playing) player.playVideo();
+        const activeTrack=currentTrack();
+        if (activeTrack?.assetId&&localAudio&&localAudioReady&&activeTrack.playing) {
+          const playResult=localAudio.play?.();
+          if (playResult?.catch) playResult.catch(()=>{blocked=true;status();});
+        } else if (playerReady&&playerVisible&&activeTrack?.playing&&activeTrack.video) player.playVideo();
         reconcile();
       } else {
-        generation++;stopEffects();
+        generation++;stopEffects();stopLocalAudio();
         if (playerReady) player.pauseVideo();
         if (gain) gain.gain.value=0;
         clearTimeout(transitionTimer);clearTimeout(volumeTimer);applyMusicVolume();

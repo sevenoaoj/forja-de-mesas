@@ -160,8 +160,9 @@ export function hasAnimatedLights(table, quality = 'cinematic') {
 }
 
 export function renderLightingCanvas(host, row, table, tokens, sources, options = {}) {
-  const war = Boolean(table.fog?.enabled && table.fog.mode === 'war');
-  const darknessEnabled = Boolean(table.darkness?.enabled);
+  const fullSpectator = !row.master && row.role === 'spectator' && row.state?.spectatorVision === 'full';
+  const war = !fullSpectator && Boolean(table.fog?.enabled && table.fog.mode === 'war');
+  const darknessEnabled = !fullSpectator && Boolean(table.darkness?.enabled);
   const lights = table.lights || [];
   if (!darknessEnabled && !war && !lights.length) {
     if (canvasStates.has(host)) { host.replaceChildren(); canvasStates.delete(host); }

@@ -29,7 +29,7 @@ function playbackState(track,now) {
   const label=scheduled
     ? outgoing?(track.playing?'Trocando de faixa com fade out…':'Pausando com fade out…'):'Preparando reprodução compartilhada…'
     : incoming?'Entrando com fade in…':track.playing?'Tocando para a mesa':'Pausada na mesa';
-  return {title:track.title||'Música do YouTube',label,transition:scheduled||incoming};
+  return {title:track.title||(track.assetId?'Música local':'Música do YouTube'),label,transition:scheduled||incoming};
 }
 
 function nowPlaying(row,ui,now) {
@@ -43,7 +43,7 @@ function nowPlaying(row,ui,now) {
       '<button type="button" class="btn small'+(track.loop?' primary':'')+'" data-act="musicLoop" aria-pressed="'+Boolean(track.loop)+'">↻ Repetir: '+(track.loop?'ativado':'desativado')+'</button>'+
       button('Encerrar','trackCommand','small danger','','stop')+'</div>':'';
   const previous=track?.previous;
-  const source=row.master&&playback.transition&&previous?.title&&previous.video!==track.video&&!track.stopped
+  const source=row.master&&playback.transition&&previous?.title&&(previous.video||previous.assetId)!==(track.video||track.assetId)&&!track.stopped
     ? '<p class="music-previous">Saindo de '+esc(previous.title)+'</p>':'';
   return '<div class="music-now-heading"><div><p class="music-overline">TOCANDO AGORA</p><h2>'+esc(!row.master&&track&&!track.stopped?'Trilha da mesa':playback.title)+'</h2></div>'+
     (row.master?button('Volume e fades','musicSettings','small'):'')+'</div>'+
@@ -59,8 +59,8 @@ function trackRow(track,index,tracks,sessionId,row,ui) {
   const status=current?'<span class="music-track-current">'+(active.playing?'Faixa atual':'Pausada')+'</span>':'';
   const move=(direction,label,symbol,disabled)=>'<button type="button" class="btn small" data-act="musicTrack'+direction+'" data-id="'+esc(key)+'" aria-label="'+esc(label+' '+track.title)+'" '+(disabled?'disabled':'')+'>'+symbol+'</button>';
   return '<li class="music-track'+(current?' is-current':'')+'" data-music-row data-music-search="'+esc(normalize(track.title+' '+(track.tag||'')))+'" data-music-tag-value="'+esc(track.tag||'')+'">'+
-    '<div class="music-track-info"><span class="music-note" aria-hidden="true">♫</span><div><h3>'+esc(track.title||'Música do YouTube')+'</h3>'+
-    '<div class="music-track-meta">'+(track.tag?'<span class="music-tag">'+esc(track.tag)+'</span>':'')+(track.loop?'<span class="music-tag">↻ Repetir</span>':'')+status+'</div></div></div>'+
+    '<div class="music-track-info"><span class="music-note" aria-hidden="true">'+(track.assetId?'📁':'♫')+'</span><div><h3>'+esc(track.title||(track.assetId?'Música local':'Música do YouTube'))+'</h3>'+
+    '<div class="music-track-meta"><span class="music-tag">'+(track.assetId?'Local':'YouTube')+'</span>'+(track.tag?'<span class="music-tag">'+esc(track.tag)+'</span>':'')+(track.loop?'<span class="music-tag">↻ Repetir</span>':'')+status+'</div></div></div>'+
     '<div class="music-track-actions">'+button(current&&active.playing?'Reiniciar':'Tocar','musicTrackPlay','small primary','',key)+
     '<details class="music-track-menu"><summary aria-label="Opções de '+esc(track.title)+'">Mais</summary><div class="music-track-menu-body">'+
       button('Editar faixa','musicTrackEdit','small','',key)+
@@ -81,7 +81,7 @@ export function renderMusic(row,ui,view={query:'',tag:''}) {
   ).join('')+'</ul>':'<p class="music-empty-note">Crie uma sessão para organizar suas músicas.</p>';
   const sidebar='<aside class="music-session-panel"><div class="music-section-heading"><h2>Sessões</h2>'+button('Nova sessão','musicSessionNew','small','plus')+'</div>'+sessionList+'</aside>';
   if (!session) return '<section class="music-area">'+playing+'<div class="music-library" data-music-library>'+sidebar+
-    '<section class="music-repertoire-panel music-start"><span class="music-start-note" aria-hidden="true">♫</span><h2>Prepare a trilha da sua mesa</h2><p>Adicione os links do YouTube que você quer usar e escolha a faixa quando a cena pedir.</p>'+button('Criar sessão','musicSessionNew','primary','plus')+'</section></div></section>';
+    '<section class="music-repertoire-panel music-start"><span class="music-start-note" aria-hidden="true">♫</span><h2>Prepare a trilha da sua mesa</h2><p>Adicione links do YouTube ou arquivos MP3/OGG que você quer usar e escolha a faixa quando a cena pedir.</p>'+button('Criar sessão','musicSessionNew','primary','plus')+'</section></div></section>';
   const tracks=session.tracks||[];
   const tags=[...new Set(tracks.map(track=>track.tag).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const tag=tags.includes(view.tag)?view.tag:'';

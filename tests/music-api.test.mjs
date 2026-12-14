@@ -9,6 +9,7 @@ const videoB='bHQqvYy5KYo';
 
 async function room() {
   const rows=new Map();
+  const assets=new Map();
   const store={
     async get(id){return structuredClone(rows.get(id));},
     async create(row){rows.set(row.id,structuredClone(row));},
@@ -16,7 +17,10 @@ async function room() {
       await Promise.resolve();
       if (rows.get(row.id).rev!==row.rev) return false;
       rows.set(row.id,structuredClone({...row,rev:row.rev+1}));return true;
-    }
+    },
+    async putAsset(key,blob){assets.set(key,blob);},
+    async getAsset(key){return assets.get(key)?.stream()||null;},
+    async deleteAsset(key){assets.delete(key);}
   };
   const request=(path,method,key,data)=>api(new Request('http://local/api/campaigns'+path,{
     method,headers:key?{Authorization:'Bearer '+key}:{},body:data===undefined?undefined:JSON.stringify(data)
@@ -27,7 +31,8 @@ async function room() {
   await request(base+'/join','POST',master.invite,{key:member});
   await request(base+'/action','POST',member,{action:'characterClaim',data:{id:'lyra'}});
   return {
-    master,member,rows,
+    master,member,rows,assets,store,base,
+    raw:(path,init)=>api(new Request('http://local/api/campaigns'+base+path,init),store),
     action:(action,data={},key=master.key)=>request(base+'/action','POST',key,{action,data}),
     view:async(key=master.key)=>(await request(base,'GET',key)).json(),
     sync:async(key=master.key)=>(await request(base+'/sync','GET',key)).json()
@@ -288,4 +293,45 @@ test('duração e notificações atrasadas não modificam outra faixa; repetiç�
  for(const command of ['ended','duration','setLoop'])assert.throws(()=>musicCommand(audio,{command,expectedCommandId:first,duration:90,loop:false},8000),e=>e.status===409);
  assert.deepEqual(audio.track,before);
  assert.throws(()=>musicCommand(audio,{command:'setLoop',loop:'true'},8000),e=>e.status===400);
+});
+
+test('mestre envia música local MP3/OGG, edita sem URL, toca para jogadores com privacidade e limpa ao remover',async()=>{
+  const r=await room();
+  await r.action('musicSessionSave',{name:'Trilhas locais'});
+  const sessionId=(await r.view()).state.audio.music.activeSessionId;
+  const mp3=new Uint8Array([0x49,0x44,0x33,3,0,0,0,0,0,10]);
+  const forbidden=await r.raw('/music',{method:'POST',headers:{Authorization:'Bearer '+r.member,'Content-Type':'audio/mpeg','X-File-Name':'boss.mp3'},body:mp3});
+  assert.equal(forbidden.status,403);
+  const invalid=await r.raw('/music',{method:'POST',headers:{Authorization:'Bearer '+r.master.key,'Content-Type':'image/png','X-File-Name':'x.png'},body:mp3});
+  assert.equal(invalid.status,415);
+  const uploaded=await r.raw('/music',{method:'POST',headers:{
+    Authorization:'Bearer '+r.master.key,'Content-Type':'audio/mpeg',
+    'X-File-Name':encodeURIComponent('Tema do Boss.mp3'),
+    'X-Music-Session':encodeURIComponent(sessionId),
+    'X-Music-Title':encodeURIComponent('Segredo do Dragão'),
+    'X-Music-Tag':encodeURIComponent('Combate'),
+    'X-Music-Loop':'1'
+  },body:mp3});
+  assert.equal(uploaded.status,201);
+  const gmView=await uploaded.json();
+  const track=gmView.state.audio.music.sessions[0].tracks[0];
+  assert.ok(track.assetId);
+  assert.equal(track.title,'Segredo do Dragão');
+  assert.equal(track.loop,true);
+  assert.equal((await r.view(r.member)).state.audio.musicAssets,undefined);
+  const beforePlay=await r.raw('/asset/'+track.assetId,{method:'GET',headers:{Authorization:'Bearer '+r.member}});
+  assert.equal(beforePlay.status,404);
+  const edited=await r.action('musicTrackSave',{sessionId,id:track.id,title:'Batalha Secreta',tag:'Chefe',loop:false});
+  assert.equal(edited.status,200);
+  await r.action('track',{command:'loadSaved',sessionId,id:track.id});
+  const playerSync=await r.sync(r.member);
+  assert.equal(playerSync.state.audio.track.assetId,track.assetId);
+  assert.equal(playerSync.state.audio.track.title,'Trilha da mesa');
+  const duringPlay=await r.raw('/asset/'+track.assetId,{method:'GET',headers:{Authorization:'Bearer '+r.member}});
+  assert.equal(duringPlay.status,200);
+  assert.equal(duringPlay.headers.get('Content-Type'),'audio/mpeg');
+  await r.action('track',{command:'stop'});
+  await r.action('musicTrackDelete',{sessionId,id:track.id});
+  await r.action('track',{command:'load',url:videoA});
+  assert.equal(r.assets.has(r.master.id+'/'+track.assetId),false);
 });

@@ -97,8 +97,10 @@ function sceneLighting(id,table,restrictLocal,restrictGlobal){
 }
 function selectedSource(row,tokens,selected,preview=false){if(row.master&&(!preview||row.state.table?.darkness?.mode==='group'))return null;const token=tokens.find(t=>t.id===selected);return token&&(row.master||token.characterId===row.characterId)?token:null;}
 export function renderDarkness(row,table,tokens,{selected='',preview=false,fogSoftness='soft',memoryContrast='medium'}={}){
- const war=table.fog?.enabled&&table.fog.mode==='war';
- if(!table.darkness.enabled&&!war&&!table.lights?.length)return '';
+ const fullSpectator=!row.master&&row.role==='spectator'&&row.state?.spectatorVision==='full';
+ const war=!fullSpectator&&table.fog?.enabled&&table.fog.mode==='war';
+ const darknessOn=!fullSpectator&&table.darkness.enabled;
+ if(!darknessOn&&!war&&!table.lights?.length)return '';
  const profile=SOFTNESS_PROFILES[fogSoftness]||SOFTNESS_PROFILES.soft;
  const contrast=MEMORY_CONTRAST[memoryContrast]||MEMORY_CONTRAST.medium;
  const {columns,rows}=table.grid,sources=visionSources(row,tokens,{selected,preview});
@@ -109,7 +111,7 @@ export function renderDarkness(row,table,tokens,{selected='',preview=false,fogSo
  const light=sceneLighting(id,table,restrictLocal,restrictGlobal);
  const bounds='x="0" y="0" width="'+columns+'" height="'+rows+'"';
  const opening=()=>'<svg class="vtt-darkness" viewBox="0 0 '+columns+' '+rows+'" preserveAspectRatio="none" stroke="none" stroke-width="0" aria-hidden="true">';
- if(!war&&!table.darkness.enabled&&!restrictLocal&&!restrictGlobal)return opening()+'<defs>'+light.defs+'</defs>'+light.colors+'</svg>';
+ if(!war&&!darknessOn&&!restrictLocal&&!restrictGlobal)return opening()+'<defs>'+light.defs+'</defs>'+light.colors+'</svg>';
  const rowsSeen=war?rememberedRows(row,table,sources):[];
  const path=exploredRowsPath(rowsSeen,table.grid);
  const erode=profile.memErode>0?`<feMorphology operator="erode" radius="${profile.memErode}"/>`:'';
@@ -132,7 +134,7 @@ export function renderDarkness(row,table,tokens,{selected='',preview=false,fogSo
  const sight=useSight?'<g id="'+id+'-sight">'+holes+'</g><mask id="'+id+'-lit" maskUnits="userSpaceOnUse" x="0" y="0" width="'+columns+'" height="'+rows+'" style="mask-type:alpha"><use href="#'+id+'-sight"/></mask>':'';
  // Global lights ignore sight distance and facing, but use each observer's wall shadows.
  const globalMask=restrictGlobal?'<mask id="'+id+'-unobstructed" maskUnits="userSpaceOnUse" '+bounds+'>'+sources.map((_,i)=>'<rect '+bounds+' fill="white" mask="url(#'+id+'-wall-'+i+')"/>').join('')+'</mask>':'';
- if(!war&&!table.darkness.enabled)return opening()+'<defs>'+light.defs+cuts+sight+globalMask+'</defs>'+light.colors+'</svg>';
+ if(!war&&!darknessOn)return opening()+'<defs>'+light.defs+cuts+sight+globalMask+'</defs>'+light.colors+'</svg>';
  const rawSightCut=useSight?'<use href="#'+id+'-sight"/>':holes;
  const sightCut=profile.sightBlur>0?'<g filter="url(#'+id+'-sight-soft)">'+rawSightCut+'</g>':rawSightCut;
  const tint=war?'<g mask="url(#'+id+'-lit)">'+light.colors+'</g>':light.colors;
