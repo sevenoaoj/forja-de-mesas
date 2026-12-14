@@ -1,5 +1,5 @@
 import {clockPanel,clockEditor,recapPanel,recapEditor} from './session-log-ui.mjs';
-import {lootPlacement,lootPreview,createLootRewards,flyRewardToInventory} from './loot.mjs';
+import {lootPlacement,lootPreview,updateLootPlacementPreview,createLootRewards,flyRewardToInventory} from './loot.mjs';
 import {renderSheetResource,sheetColorsForm,sheetColorsPayload,createResourceAnimations} from './sheet-resources.mjs';
 import {phoneClick,preparePhonePhotos,updateReadingFields,updateForgePreview,renderInventory,sheetInventory,itemEditor,itemGrantForm,itemDetails,itemManageForm,itemPortrait,itemTheme,updateItemAccent} from './inventory.mjs';
 import {createInventoryBag} from './inventory-bag.mjs';
@@ -10,7 +10,9 @@ import {sheetTemplateLibrary,sheetTemplateSaveForm,sheetTemplateEditForm,sheetTe
 import {createSheetBuilder} from './sheet-builder.mjs';
 import {noteReader,collectMarkdown,journalEntries,renderJournal,journalEditor,journalFormData} from './journal.mjs';
 import {renderSceneManager,renderSceneCards} from './scenes.mjs';
-import {renderTokenAppearance,updateTokenAppearance} from './token-editor.mjs';
+import {renderTokenAppearance,renderTokenPreview,updateTokenAppearance} from './token-editor.mjs';
+import {renderNpcStudio,bindNpcStudio,renderCrowdStudio,bindCrowdStudio} from './npc-studio.mjs';
+import {renderClueStudio,renderSoundStudio,renderRegionStudio,updateVttObjectPreview} from './vtt-object-studios.mjs';
 import {createSheetMosaic,renderSheetMosaic,renderSheetLayoutEditor,sheetThemeStyle,sheetFieldTone} from './sheet-mosaic.mjs';
 import {mountVaultCanvas,prepSession,prepList,renderGmScreen,renderGmCards,gmCardEditor,gmTableRow,combatAudience,gmCategories,visibleGmCards,gmPartyFieldsEditor,initiativeRollSpec,rollDiceFormulaLocal} from './gm-screen.mjs';
 import {createDiceDisplay,createNarrationDisplay,rollVisibilityOptions,rollVisibilityBadge,canRepeatRoll,repeatRollPayload} from './rolls.mjs';
@@ -28,7 +30,7 @@ import {createMusicLibrary,createMusicDock,createAudioPopover} from './music.mjs
 import {createTabletop,renderAtmosphere} from './table.mjs';
 import {createTokenMicrophone} from './token-voice.mjs';
 import {createTableLive} from './table-live.mjs';
-import {normalizeTable,mapGrid,normalizeVision,weatherNames,sceneTones,weatherLevels} from './table-model.mjs';
+import {normalizeTable,mapGrid,normalizeVision,weatherNames,sceneTones,weatherLevels,conditionSummary} from './table-model.mjs';
 
 const $ = (selector,root=document) => root.querySelector(selector);
 const dialog = $('#dialog');
@@ -410,16 +412,27 @@ function avatar(character,index) {
   return '<span class="avatar '+esc(character.color)+'" aria-hidden="true"><span>'+icons[index%icons.length]+'</span>'+(character.portrait?'<img alt="" hidden data-portrait="'+esc(character.portrait.id)+'">':'')+'</span>';
 }
 
+let sheetsFilter='all',sheetsQuery='';
 function characterCards(characters) {
   return characters.length ? '<div class="card-grid">'+characters.map((c,i)=>{
     const full=current.master||c.access==='full';
-    const content=avatar(c,i)+'<span><strong>'+esc(c.name)+'</strong><p class="muted">'+esc(c.concept||'Personagem')+'</p>'+
-      '<small class="count-tag">'+(c.characterType==='npc'?'NPC':'Jogador')+'</small>'+
-      (c.hidden?'<small class="count-tag">Oculta dos jogadores</small>':'')+
-      (!current.master&&!full&&c.characterType!=='npc'?'<small class="muted">Personagem de outro jogador</small>':'')+'</span>';
-    return full ? '<button class="card character-card" data-act="character" data-id="'+esc(c.id)+'">'+content+'</button>'
-      : '<article class="card character-card">'+content+'</article>';
-  }).join('')+'</div>' : empty('Nenhuma ficha criada nesta campanha.');
+    const isNpc=c.characterType==='npc';
+    const content=avatar(c,i)+'<span><strong>'+esc(c.name)+'</strong><p class="muted">'+esc(c.concept||(isNpc?'NPC':'Personagem'))+'</p>'+
+      '<small class="count-tag'+(isNpc?' is-npc':'')+'">'+(isNpc?'NPC':'Jogador')+'</small>'+
+      (c.hidden?'<small class="count-tag">Oculta</small>':'')+
+      (!current.master&&!full&&!isNpc?'<small class="muted">Personagem de outro jogador</small>':'')+'</span>';
+    if (!full) return '<article class="card character-card">'+content+'</article>';
+    if (current.master && isNpc) {
+      return '<div class="character-card-shell">'+
+        '<button type="button" class="card character-card" data-act="character" data-id="'+esc(c.id)+'">'+content+'</button>'+
+        '<div class="npc-card-actions">'+
+          '<button type="button" class="btn small ghost" data-act="npcPlaceOnMap" data-id="'+esc(c.id)+'" title="Colocar token na cena atual">📍 Na cena</button>'+
+          '<button type="button" class="btn small ghost" data-act="npcDuplicate" data-id="'+esc(c.id)+'" title="Duplicar NPC">⧉ Duplicar</button>'+
+          '<button type="button" class="btn small ghost" data-act="npcToggleHidden" data-id="'+esc(c.id)+'" title="'+(c.hidden?'Revelar aos jogadores':'Ocultar dos jogadores')+'">'+(c.hidden?'👁 Revelar':'👁‍🗨 Ocultar')+'</button>'+
+        '</div></div>';
+    }
+    return '<button class="card character-card" data-act="character" data-id="'+esc(c.id)+'">'+content+'</button>';
+  }).join('')+'</div>' : empty(sheetsQuery||sheetsFilter!=='all'?'Nenhuma ficha corresponde ao filtro atual.':'Nenhuma ficha criada nesta campanha.');
 }
 
 function chooseCharacter(state) {
@@ -1005,8 +1018,34 @@ function campaignThemeStart(state,showName=false){
 function sheets(state) {
   if(sheetBuilderOpen&&current.master)return sheetBuilder.render(state);
   const character=currentSheet();
-  if (!character) return head(current.master?'Fichas & NPCs':'Fichas da campanha','Crie um personagem ou abra sua ficha para jogar.',
-    (current.master?button('Estúdio de Fichas','sheetBuilder','small'):button('Modelos salvos','sheetTemplates','small ghost'))+(current.master?button('Grupos','partyRoster','small ghost')+button('Tema','campaignSheetTheme','small ghost')+(state.characters.some(c=>c.masteries?.length)?button('Renovar maestrias','sheetMasteryRefresh','small'):''):'')+button(current.master?'Nova ficha':'Minha ficha','character','primary','plus'))+characterCards(state.characters);
+  if (!character) {
+    const allChars=state.characters||[];
+    const playersCount=allChars.filter(c=>c.characterType!=='npc').length;
+    const npcsCount=allChars.filter(c=>c.characterType==='npc').length;
+    const hiddenCount=allChars.filter(c=>c.hidden).length;
+    const q=normalizeSearch(sheetsQuery);
+    const filtered=allChars.filter(c=>{
+      if(current.master){
+        if(sheetsFilter==='players'&&c.characterType==='npc')return false;
+        if(sheetsFilter==='npcs'&&c.characterType!=='npc')return false;
+        if(sheetsFilter==='hidden'&&!c.hidden)return false;
+      }
+      if(q&&!normalizeSearch(c.name+' '+(c.concept||'')).includes(q))return false;
+      return true;
+    });
+    const filterBar=current.master
+      ?'<div class="sheets-toolbar"><div class="vtt-chip-group" role="tablist" aria-label="Filtrar fichas">'+
+        [['all','Todos ('+allChars.length+')'],['players','Jogadores ('+playersCount+')'],['npcs','NPCs ('+npcsCount+')'],['hidden','Ocultos ('+hiddenCount+')']].map(([id,label])=>
+          '<button type="button" class="btn small'+(sheetsFilter===id?' primary':' ghost')+'" data-act="sheetsFilter" data-id="'+id+'" aria-pressed="'+(sheetsFilter===id)+'">'+label+'</button>'
+        ).join('')+
+        '</div><input type="search" class="sheets-search" data-sheets-search value="'+esc(sheetsQuery)+'" placeholder="Buscar por nome ou papel…" aria-label="Buscar fichas e NPCs"></div>'
+      :'';
+    return head(current.master?'Fichas & NPCs':'Fichas da campanha','Crie personagens, NPCs rápidos ou gerencie fichas da mesa.',
+      (current.master?button('Estúdio de Fichas','sheetBuilder','small ghost'):button('Modelos salvos','sheetTemplates','small ghost'))+
+      (current.master?button('Grupos','partyRoster','small ghost')+button('Tema','campaignSheetTheme','small ghost')+(state.characters.some(c=>c.masteries?.length)?button('Renovar maestrias','sheetMasteryRefresh','small ghost'):''):'')+
+      (current.master?button('Novo NPC','npcStudio','primary','plus')+button('Nova ficha','character','small','plus'):button('Minha ficha','character','primary','plus')))+
+      filterBar+'<div data-sheets-grid>'+characterCards(filtered)+'</div>';
+  }
   sheetMosaic.sync(state,character,current.id+'/'+character.id+'/'+Boolean(current.master));
   const custom=sheetMosaic.editing||sheetView.layoutView==='custom';
   const canFull=character.access==='full'||current.master;
@@ -1553,18 +1592,39 @@ async function uploadTokenPortraits(tokenId,fileList){
 function tableTokenForm(token={}) {
   const characters=Object.fromEntries(current.state.characters.map(character=>[character.id,character.name+' · '+(character.characterType==='npc'?'NPC':'Jogador')]));
   const hidden='<input type="hidden" name="id" value="'+esc(token.id)+'"><input type="hidden" name="sceneId" value="'+esc(current.state.sceneId)+'">';
-  return hidden+select('characterId','Ficha vinculada',{'':'Token independente',...characters},token.characterId||'')+
-    input('name','Nome visível aos jogadores',token.name,'text','maxlength="80" placeholder="Usar nome da ficha vinculada"')+
-    '<div data-private-token-name '+(token.characterId||token.kind==='item'?'hidden':'')+'>'+input('realName','Nome verdadeiro (somente o mestre)',token.realName||'','text','maxlength="80" placeholder="Opcional"')+'</div>'+
-    renderTokenAppearance(token,current.state.characters)+
-    select('size','Tamanho em células',{1:'1 × 1',2:'2 × 2',3:'3 × 3',4:'4 × 4'},String(token.size||1))+
-    '<fieldset class="token-vision-settings"><legend>Campo de visão</legend><label class="check"><input type="checkbox" name="visionEnabled" '+(normalizeVision(token.vision).enabled?'checked':'')+'> Este token enxerga na escuridão</label><div class="form-grid">'+input('visionRange','Alcance ('+normalizeTable(current.state).grid.unit+')',normalizeVision(token.vision).range,'number','required min="0" max="10000" step="any"')+input('visionAngle','Abertura do campo (graus)',normalizeVision(token.vision).angle,'number','required min="1" max="360" step="any"')+input('rotation','Direção (0° norte, 90° leste)',token.rotation||0,'number','required min="0" max="359" step="1"')+'</div><p class="muted">Use 360° para visão circular ou 120° para um cone. A direção pode ser alterada na mesa sem mudar o alcance.</p></fieldset>'+
-    input('statuses','Condições sem prazo',token.statuses?.join(', '),'text','maxlength="148" placeholder="Ex. Ferido, Envenenado"')+
-    '<p class="muted">Separe até seis condições por vírgulas.</p>'+
-    '<label class="check"><input type="checkbox" name="locked" '+(token.locked?'checked':'')+'> Bloquear movimentação pelos jogadores</label>'+
-    '<label class="check"><input type="checkbox" name="hidden" '+(token.hidden?'checked':'')+'> Ocultar dos jogadores</label>'+
+  const vision=normalizeVision(token.vision);
+  const sz=String(token.size||1);
+  return hidden+
+   '<div class="studio-layout">'+
+    '<div class="studio-fields">'+
+     '<div class="form-grid">'+
+      select('characterId','Ficha vinculada',{'':'Token independente',...characters},token.characterId||'')+
+      input('name','Nome visível aos jogadores',token.name,'text','maxlength="80" placeholder="Usar nome da ficha"')+
+     '</div>'+
+     '<div data-private-token-name '+(token.characterId||token.kind==='item'?'hidden':'')+'>'+input('realName','Nome verdadeiro (somente o mestre)',token.realName||'','text','maxlength="80" placeholder="Opcional"')+'</div>'+
+     '<div class="studio-presets"><span class="studio-label">Tamanho no mapa</span><div class="studio-chip-row">'+['1','2','3','4'].map(n=>'<button type="button" class="btn small '+(sz===n?'primary':'ghost')+'" data-token-size-chip="'+n+'">'+n+' × '+n+'</button>').join('')+'</div></div>'+
+     '<div hidden>'+select('size','Tamanho em células',{1:'1 × 1',2:'2 × 2',3:'3 × 3',4:'4 × 4'},sz)+'</div>'+
+     renderTokenAppearance(token,current.state.characters,{includePreview:false})+
+     '<details class="studio-advanced"'+(vision.enabled?' open':'')+'><summary>Campo de visão e direção</summary><div class="studio-advanced-body">'+
+      '<label class="check"><input type="checkbox" name="visionEnabled" '+(vision.enabled?'checked':'')+'> Este token enxerga na escuridão</label>'+
+      '<div class="studio-chip-row">'+[[360,'360° Circular'],[120,'120° Cone'],[90,'90° Lanterna']].map(([a,l])=>'<button type="button" class="btn small ghost" data-vision-angle-chip="'+a+'">'+l+'</button>').join('')+'</div>'+
+      '<div class="form-grid">'+input('visionRange','Alcance ('+normalizeTable(current.state).grid.unit+')',vision.range,'number','required min="0" max="10000" step="any"')+input('visionAngle','Abertura (graus)',vision.angle,'number','required min="1" max="360" step="any"')+input('rotation','Direção (0° N, 90° L)',token.rotation||0,'number','required min="0" max="359" step="1"')+'</div>'+
+     '</div></details>'+
+     '<details class="studio-advanced"'+(token.statuses?.length||token.locked||token.hidden?' open':'')+'><summary>Condições e permissões</summary><div class="studio-advanced-body">'+
+      input('statuses','Condições sem prazo',token.statuses?.join(', '),'text','maxlength="148" placeholder="Ex.: Ferido, Envenenado (até 6 por vírgula)"')+
+      '<label class="check"><input type="checkbox" name="locked" '+(token.locked?'checked':'')+'> Bloquear movimentação pelos jogadores</label>'+
+      '<label class="check"><input type="checkbox" name="hidden" '+(token.hidden?'checked':'')+'> Ocultar dos jogadores</label>'+
+     '</div></details>'+
+    '</div>'+
+    '<aside class="studio-preview">'+
+     '<span class="studio-label">Prévia no mapa</span>'+
+     renderTokenPreview({...token,vision:{...vision,rotation:token.rotation||0}},current.state.characters)+
+    '</aside>'+
+   '</div>'+
+   '<div class="studio-footer">'+
+    (token.id?button('Remover token','tokenDelete','danger small','',token.id):'<p class="muted">Arraste no mapa para posicionar após adicionar.</p>')+
     submit(token.id?'Salvar token':'Adicionar token')+
-    (token.id?'<div>'+button('Remover token','tokenDelete','danger small','',token.id)+'</div>':'');
+   '</div>';
 }
 
 function sceneEditor(id='',preferredSession=''){
@@ -1758,20 +1818,23 @@ function sharedList(kind){
 }
 function openPointPlacement(kind,point,sceneId){
   if(kind==='region'){
-    const choices={alert:'Avisar o mestre'};
-    for(const scene of current.state.sceneLibrary.scenes)if(scene.id!==sceneId)choices['scene/'+scene.id]='Pedir troca de mapa · '+scene.name;
-    for(const cue of current.state.cinematicCues||[])choices['cinematic/'+cue.id]='Exibir cinemática · '+cue.name;
-    modal('Criar gatilho de entrada',input('label','Nome do gatilho','','text','maxlength="80" required')+select('trigger','Quando um personagem entrar',choices,'alert')+input('sceneId','',sceneId,'hidden')+Object.entries(point).map(([k,v])=>input(k,'',v,'hidden')).join('')+submit('Criar gatilho'),'regionCreate');return;
+    modal('Estúdio de Região & Gatilho',renderRegionStudio({sceneId,point,scenes:current.state.sceneLibrary?.scenes||[],cues:current.state.cinematicCues||[],ui:gmUI()}),'regionCreate');
+    dialog.dataset.studioModal='true';
+    updateVttObjectPreview($('[data-form=regionCreate]',dialog));
+    return;
   }
   const sound=kind==='sound';
   const files=current.state.audio?.clips||[];
-  const title=sound?'Colocar som local':'Colocar pista';
-  if(sound&&!files.length){modal(title,'<p>Adicione um arquivo ao soundboard para usar como ambiente em repetição.</p>');return;}
-  const choices=Object.fromEntries(files.map(f=>[f.id,f.name]));
-  modal(title,input('kind','',kind,'hidden')+input('sceneId','',sceneId,'hidden')+input('x','',point.x,'hidden')+input('y','',point.y,'hidden')+
-    (sound?select('clipId','Arquivo do soundboard',choices,files[0].id):'')+
-    (sound?'<label class="check"><input type="checkbox" name="muffle" checked> Filtrar agudos atrás de paredes (experimental)</label>':input('label','Nome mostrado no mapa','Investigar','text','maxlength="80" required')+select('mode','Ao investigar',{auto:'Revelar ao grupo',approve:'Pedir autorização ao mestre'},'auto')+clueFields())+
-    input('radius','Alcance em células',sound?6:2,'number','min=".25" max="80" step=".25" required')+submit('Colocar no mapa'),'explorePlace');
+  const grid=normalizeTable(current.state).grid;
+  if(sound){
+    modal('Estúdio de Som Localizado',renderSoundStudio({sceneId,point,grid,files,ui:gmUI()}),files.length?'explorePlace':undefined);
+    dialog.dataset.studioModal='true';
+    updateVttObjectPreview($('[data-form=explorePlace]',dialog));
+    return;
+  }
+  modal('Estúdio de Pista & Investigação',renderClueStudio({sceneId,point,grid,clueFieldsHtml:clueFields(),ui:gmUI()}),'explorePlace');
+  dialog.dataset.studioModal='true';
+  updateVttObjectPreview($('[data-form=explorePlace]',dialog));
 }
 const handlers = {
   tableFullscreen(){
@@ -2050,7 +2113,7 @@ const handlers = {
     }
   },
   narrationPreview(){const form=$('[data-form=narration]',dialog);if(form){const data=narrationFormData(new FormData(form));narrationDisplay.preview({...data,title:data.title||'Você percebe algo…',body:data.body||'Um sussurro atravessa sua mente…'});}},
-  lootPlace(id){if(current.master)modal('Colocar item na mesa',lootPlacement(currentView(),gmUI(),id),current.state.inventory?.some(item=>!item.characterId)?'lootPlace':undefined);},
+  lootPlace(id){if(current.master){const hasItems=current.state.inventory?.some(item=>!item.characterId);modal('Colocar item na cena',lootPlacement(currentView(),gmUI(),id),hasItems?'lootPlace':undefined);if(hasItems)dialog.dataset.studioModal='true';}},
   lootOpen(id){const token=current.state.tokens.find(t=>t.id===id&&t.kind==='item');if(token){modal('Coletar item',lootPreview(token,currentView(),gmUI()),'lootCollect');dialog.dataset.itemView='true';}},
   inventoryForSheet(id){inventoryView={...inventoryView,scope:id,query:''};page='inventory';render();},
   inventoryViewMode(id){inventoryView.mode=id==='list'?'list':'bag';render();},
@@ -2152,7 +2215,43 @@ const handlers = {
     const created=await handlers.sceneDuplicate(id);
     if(created&&current.master&&current.state.sceneId===created&&created!==current.state.activeSceneId){gmView.map=created;render();}
   },
-  prepNpc(id){const note=current.state.journal?.find(e=>e.id===id);if(current.master)editCharacter('','',{characterType:'npc',hidden:true,name:note?.title||'',prepNote:note?.id,prepSession:prepSession(current,gmView)?.id});},
+  prepNpc(id){const note=current.state.journal?.find(e=>e.id===id);if(current.master)handlers.npcStudio('',null,{hidden:true,name:note?.title||'',prepNote:note?.id,prepSession:prepSession(current,gmView)?.id});},
+  npcStudio(_id,_node,draft={}){
+    if(!current.master)return;
+    const templates=(current.state.sheetTemplates?.items||[]);
+    modal('Estúdio de NPC',renderNpcStudio({templates,draft,hasScene:Boolean(current.state.sceneId||current.state.table)}),'npcStudio');
+    dialog.dataset.studioModal='true';
+    bindNpcStudio(dialog);
+  },
+  crowdStudio(){
+    if(!current.master)return;
+    modal('Figurantes & Vida na Cena',renderCrowdStudio(),'crowdStudio');
+    bindCrowdStudio(dialog);
+  },
+  sheetsFilter(val){sheetsFilter=val||'all';render();},
+  async npcPlaceOnMap(id){
+    if(!current.master)return;
+    const c=current.state.characters.find(item=>item.id===id);
+    if(!c)return;
+    const {grid}=normalizeTable(current.state);
+    await action('tokenAdd',{
+      name:c.name,characterId:c.id,color:c.color||'violet',icon:'auto',size:1,hidden:Boolean(c.hidden),
+      x:Math.max(0,Math.floor(grid.columns/2)),y:Math.max(0,Math.floor(grid.rows/2)),
+      ...(current.state.sceneId?{sceneId:current.state.sceneId}:{})
+    });
+    status(c.name+' colocado na cena atual.');
+  },
+  async npcDuplicate(id){
+    if(!current.master)return;
+    await action('characterDuplicate',{id});
+    status('NPC duplicado.');
+  },
+  async npcToggleHidden(id){
+    if(!current.master)return;
+    const c=current.state.characters.find(item=>item.id===id);
+    if(!c)return;
+    await action('characterVisibility',{id,hidden:!c.hidden});
+  },
   prepItem(id){
     if(!current.master)return;
     const note=current.state.journal?.find(e=>e.id===id),session=prepSession(current,gmView);
@@ -2183,7 +2282,7 @@ const handlers = {
     const heading=node?.dataset.jumpHeading;
     if(heading&&host)[...host.querySelectorAll('[data-note-heading]')].find(el=>el.dataset.noteHeading===heading)?.focus();
   }},
-  prepToken(id){const c=current.state.characters.find(c=>c.id===id);if(current.master&&c)modal('Colocar token em '+esc(current.state.scene),tableTokenForm({characterId:c.id,name:c.name,color:c.color,hidden:true}),'tableToken');},
+  prepToken(id){const c=current.state.characters.find(c=>c.id===id);if(current.master&&c){modal('Colocar token em '+esc(current.state.scene),tableTokenForm({characterId:c.id,name:c.name,color:c.color,hidden:true}),'tableToken');dialog.dataset.studioModal='true';}},
   prepAttach(key){return setSessionMaterial(key,true);},
   prepDetach(key){return setSessionMaterial(key,false);},
   async prepMove(key,node){
@@ -2634,8 +2733,8 @@ const handlers = {
   sceneShift(value){const [id,direction]=value.split('/');return action('sceneMove',{id,direction:Number(direction)});},
   sceneDelete(id){if(id===current.state.activeSceneId){toast('Mostre outra cena à mesa antes de apagar esta.');return;}confirmDelete('sceneDelete',id,'Apagar esta cena, seus tokens, desenhos e névoa?');},
   sessionDelete(id){confirmDelete('sessionDelete',id,'Apagar esta sessão vazia? Mova suas cenas para outra sessão antes de continuar.');},
-  tokenAdd() {modal('Novo token',tableTokenForm(),'tableToken');},
-  tableTokenAdd() {modal('Novo token',tableTokenForm(),'tableToken');},
+  tokenAdd() {modal('Estúdio de Token',tableTokenForm(),'tableToken');dialog.dataset.studioModal='true';},
+  tableTokenAdd() {modal('Estúdio de Token',tableTokenForm(),'tableToken');dialog.dataset.studioModal='true';},
   tableConditions(id){
     const token=current.state.tokens.find(t=>t.id===id);if(!token||!current.master)return;
     const combat=normalizeTable(current.state).combat;
@@ -2660,13 +2759,37 @@ const handlers = {
   },
   tableTokenEdit(id) {
     const token=current.state.tokens.find(token=>token.id===id);
-    if (token) modal('Editar token',tableTokenForm(token),'tableToken');
+    if (token) {modal('Editar token',tableTokenForm(token),'tableToken');dialog.dataset.studioModal='true';}
   },
   tableAtmosphere(){
     const a=normalizeTable(current.state).atmosphere;
-    modal('Ambiente da cena',input('sceneId','',current.state.sceneId,'hidden')+
-      '<div class="atmosphere-preview" data-atmosphere-preview>'+renderAtmosphere(a)+'</div>'+
-      select('tone','Tonalidade do mapa',sceneTones,a.tone)+'<label>Opacidade da tonalidade <output data-tone-value>'+a.toneOpacity+'%</output><input name="toneOpacity" type="range" min="0" max="100" step="1" value="'+a.toneOpacity+'"></label><div class="form-grid">'+select('weather','Clima',weatherNames,a.weather)+select('level','Intensidade do clima',weatherLevels,a.level)+'</div>'+submit('Aplicar à cena'),'tableAtmosphere');
+    const presets=[
+      {label:'☀ Dia limpo',tone:'natural',toneOpacity:100,weather:'clear',level:'medium'},
+      {label:'🌙 Noite de chuva',tone:'moon',toneOpacity:85,weather:'rain',level:'medium'},
+      {label:'⛈ Tempestade',tone:'moon',toneOpacity:95,weather:'storm',level:'heavy'},
+      {label:'🌫 Neblina sombria',tone:'forest',toneOpacity:75,weather:'mist',level:'medium'},
+      {label:'🌅 Crepúsculo',tone:'dusk',toneOpacity:80,weather:'dust',level:'light'},
+      {label:'❄ Nevasca',tone:'ice',toneOpacity:85,weather:'snow',level:'heavy'},
+      {label:'🔥 Cinzas & Brasas',tone:'sepia',toneOpacity:85,weather:'embers',level:'heavy'}
+    ];
+    modal('Estúdio de Ambiente & Clima',input('sceneId','',current.state.sceneId,'hidden')+
+      '<div class="studio-layout">'+
+       '<div class="studio-fields">'+
+        '<div class="studio-presets"><span class="studio-label">Climas prontos (1 clique)</span><div class="studio-chip-row">'+presets.map(p=>
+         '<button type="button" class="btn small ghost" data-atmo-preset data-tone="'+p.tone+'" data-opacity="'+p.toneOpacity+'" data-weather="'+p.weather+'" data-level="'+p.level+'">'+p.label+'</button>'
+        ).join('')+'</div></div>'+
+        select('tone','Tonalidade do mapa',sceneTones,a.tone)+
+        '<label class="audio-slider-row"><span>Opacidade da tonalidade</span><output data-tone-value>'+a.toneOpacity+'%</output><input name="toneOpacity" type="range" min="0" max="100" step="1" value="'+a.toneOpacity+'"></label>'+
+        '<div class="form-grid">'+select('weather','Clima',weatherNames,a.weather)+select('level','Intensidade do clima',weatherLevels,a.level)+'</div>'+
+       '</div>'+
+       '<aside class="studio-preview">'+
+        '<span class="studio-label">Prévia ao vivo na cena</span>'+
+        '<div class="atmosphere-preview is-studio-preview" data-atmosphere-preview>'+renderAtmosphere(a)+'</div>'+
+        '<p class="muted">As partículas e a tonalidade acompanham o mapa em tempo real para todos os jogadores.</p>'+
+       '</aside>'+
+      '</div>'+
+      '<div class="studio-footer"><p class="muted">Salvo apenas nesta cena.</p>'+submit('Aplicar à cena')+'</div>','tableAtmosphere');
+    dialog.dataset.studioModal='true';
     const background=main.querySelector('.vtt-map')?.style.backgroundImage;
     if(background&&background!=='none')dialog.querySelector('[data-atmosphere-preview]').style.backgroundImage=background;
   },
@@ -2749,6 +2872,17 @@ const handlers = {
     if (activating&&!current.needsCharacter) page='audio';
     if (page==='audio') {render();if(activating) window.scrollTo({top:0});}
     else audioPlayer.sync(currentView());
+  },
+  async audioPanicStop() {
+    if (!current.master) return;
+    const audio=current.state.audio||{};
+    const hasTrack=Boolean(audio.track&&!audio.track.stopped);
+    const hasLoops=Boolean((audio.soundboard?.loops||audio.soundboard?.activeLoops||[]).length||(audio.effects||[]).length);
+    const ops=[];
+    if (hasTrack) ops.push(action('trackCommand',{command:'stop'}));
+    if (hasLoops||!hasTrack) ops.push(action('soundboardStop',{}));
+    await Promise.all(ops);
+    toast('Áudio da mesa silenciado.');
   },
   musicSessionNew() {editMusicSession('');},
   musicSessionEdit(id) {editMusicSession(id);},
@@ -3081,6 +3215,62 @@ const forms = {
     sceneUI.open=true;render();
   },
   tableCondition(data){return action('tokenCondition',{...data,rounds:Number(data.rounds),expectedRound:Number(data.expectedRound)});},
+  async npcStudio(data){
+    const before=new Set((current.state.characters||[]).map(c=>c.id));
+    const npcNotes={voice:data.voice||'',goal:data.goal||'',secret:data.secret||''};
+    const rolls=[];
+    if(data.roll1Name?.trim()&&data.roll1Formula?.trim())rolls.push({name:data.roll1Name.trim(),formula:data.roll1Formula.trim()});
+    if(data.roll2Name?.trim()&&data.roll2Formula?.trim())rolls.push({name:data.roll2Name.trim(),formula:data.roll2Formula.trim()});
+    const payload={
+      name:data.name,
+      concept:data.concept||'',
+      color:data.color||'violet',
+      characterType:'npc',
+      hidden:data.hidden==='on',
+      npcNotes,
+      ...(data.prepSession?{prepSession:data.prepSession,prepNote:data.prepNote||''}:{}),
+      ...(data.npcMode==='quick'
+        ?{quickNpc:{hp:Number(data.hp)||12,defense:data.defense||'',rolls}}
+        :(data.templateId?{templateId:data.templateId}:{}))
+    };
+    const row=await action('character',payload);
+    if(data.placeOnMap==='on'&&row){
+      const created=(row.state.characters||[]).find(c=>!before.has(c.id));
+      const {grid}=normalizeTable(row.state);
+      const size=Math.max(1,Math.min(3,Number(data.tokenSize)||1));
+      await action('tokenAdd',{
+        name:data.name,
+        characterId:created?.id||'',
+        color:data.color||'violet',
+        icon:data.icon||'auto',
+        size,
+        hidden:data.hidden==='on',
+        x:Math.max(0,Math.floor(grid.columns/2)),
+        y:Math.max(0,Math.floor(grid.rows/2)),
+        ...(row.state.sceneId?{sceneId:row.state.sceneId}:{})
+      });
+    }
+    status('NPC criado'+(data.placeOnMap==='on'?' e colocado na cena.':'!'));
+  },
+  async crowdStudio(data){
+    const before=new Set((current.state.tokens||[]).map(t=>t.id));
+    const {grid}=normalizeTable(current.state);
+    const row=await action('tokenAdd',{
+      name:(data.name||'Figurante').trim(),
+      characterId:'',
+      color:data.color||'slate',
+      icon:'auto',
+      size:1,
+      hidden:false,
+      x:Math.max(0,Math.floor(grid.columns/2)),
+      y:Math.max(0,Math.floor(grid.rows/2)),
+      ...(current.state.sceneId?{sceneId:current.state.sceneId}:{})
+    });
+    const created=(row?.state?.tokens||[]).find(t=>!before.has(t.id));
+    if(created&&tabletop.startCrowdDraft){
+      tabletop.startCrowdDraft(created.id,{preset:data.preset||'stroll',count:Number(data.count)||1,activity:data.activity||'',color:data.color||'slate'});
+    }
+  },
   async tableToken(data) {
     const file=data.tokenPortrait;
     if(!file?.size)return action(data.id?'tokenUpdate':'tokenAdd',tokenData(data));
@@ -3150,6 +3340,84 @@ async function updateMapImport() {
 }
 
 dialog.addEventListener('click',event=>{
+  const atmoPreset=event.target.closest('[data-atmo-preset]');
+  if(atmoPreset){
+    const atmoForm=dialog.querySelector('[data-form="tableAtmosphere"]');
+    if(atmoForm){
+      atmoForm.elements.tone.value=atmoPreset.dataset.tone;
+      atmoForm.elements.toneOpacity.value=atmoPreset.dataset.opacity;
+      atmoForm.elements.weather.value=atmoPreset.dataset.weather;
+      atmoForm.elements.level.value=atmoPreset.dataset.level;
+      const out=atmoForm.querySelector('[data-tone-value]');if(out)out.textContent=atmoPreset.dataset.opacity+'%';
+      atmoForm.querySelector('[data-atmosphere-preview]').innerHTML=renderAtmosphere(Object.fromEntries(new FormData(atmoForm)));
+    }
+    return;
+  }
+  const sizeChip=event.target.closest('[data-token-size-chip]');
+  if(sizeChip){
+    const tokenForm=dialog.querySelector('[data-form="tableToken"]');
+    if(tokenForm){
+      if(tokenForm.elements.size)tokenForm.elements.size.value=sizeChip.dataset.tokenSizeChip;
+      for(const b of tokenForm.querySelectorAll('[data-token-size-chip]')){b.classList.toggle('primary',b===sizeChip);b.classList.toggle('ghost',b!==sizeChip);}
+      if(updateTokenAppearance(dialog,current.state.characters))applyPortraits(dialog);
+    }
+    return;
+  }
+  const angleChip=event.target.closest('[data-vision-angle-chip]');
+  if(angleChip){
+    const tokenForm=dialog.querySelector('[data-form="tableToken"]');
+    if(tokenForm){
+      if(tokenForm.elements.visionEnabled)tokenForm.elements.visionEnabled.checked=true;
+      if(tokenForm.elements.visionAngle)tokenForm.elements.visionAngle.value=angleChip.dataset.visionAngleChip;
+      if(updateTokenAppearance(dialog,current.state.characters))applyPortraits(dialog);
+    }
+    return;
+  }
+  const radiusChip=event.target.closest('[data-vtt-radius-chip]');
+  if(radiusChip){
+    const expForm=dialog.querySelector('[data-form="explorePlace"]');
+    if(expForm){
+      if(expForm.elements.radius)expForm.elements.radius.value=radiusChip.dataset.vttRadiusChip;
+      for(const b of expForm.querySelectorAll('[data-vtt-radius-chip]')){b.classList.toggle('primary',b===radiusChip);b.classList.toggle('ghost',b!==radiusChip);}
+      updateVttObjectPreview(expForm);
+    }
+    return;
+  }
+  const cluePreset=event.target.closest('[data-clue-preset]');
+  if(cluePreset){
+    const expForm=dialog.querySelector('[data-form="explorePlace"]');
+    if(expForm){
+      const kind=cluePreset.dataset.cluePreset;
+      if(expForm.elements.mode)expForm.elements.mode.value=kind==='approve'?'approve':'auto';
+      const adv=expForm.querySelector('[data-clue-advanced]');if(adv)adv.open=true;
+      updateVttObjectPreview(expForm);
+    }
+    return;
+  }
+  if(event.target.closest('[data-sound-studio-preview]')){
+    const expForm=dialog.querySelector('[data-form="explorePlace"]');
+    const clipId=expForm?.elements?.clipId?.value;
+    if(clipId)handlers.soundPreview(clipId);
+    return;
+  }
+  const regionCard=event.target.closest('[data-region-kind]');
+  if(regionCard&&!regionCard.disabled){
+    const regForm=dialog.querySelector('[data-form="regionCreate"]');
+    if(regForm){
+      const kind=regionCard.dataset.regionKind;
+      for(const c of regForm.querySelectorAll('[data-region-kind]'))c.classList.toggle('is-active',c===regionCard);
+      const scBox=regForm.querySelector('[data-region-target-scene]'),cnBox=regForm.querySelector('[data-region-target-cinematic]');
+      if(scBox)scBox.hidden=kind!=='scene';
+      if(cnBox)cnBox.hidden=kind!=='cinematic';
+      if(regForm.elements.trigger){
+        if(kind==='scene'&&regForm.elements.sceneTarget?.value)regForm.elements.trigger.value='scene/'+regForm.elements.sceneTarget.value;
+        else if(kind==='cinematic'&&regForm.elements.cinematicTarget?.value)regForm.elements.trigger.value='cinematic/'+regForm.elements.cinematicTarget.value;
+        else regForm.elements.trigger.value='alert';
+      }
+      updateVttObjectPreview(regForm);
+    }
+    return;
+  }
   const narPreset=event.target.closest('[data-narration-preset]');
   if(narPreset){
     const narForm=dialog.querySelector('[data-form="narration"]');
@@ -3194,9 +3462,37 @@ dialog.addEventListener('input',event=>{
   updateItemAccent(dialog);
   if(updateTokenAppearance(dialog,current.state.characters))applyPortraits(dialog);
   if(event.target?.closest?.('[data-form="cinematicStart"]'))updateCinematicStudioPreview(event.target.form);
+  if(event.target?.matches?.('[data-loot-search]')){
+    const q=event.target.value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+    const sel=dialog.querySelector('[data-loot-select]');
+    if(sel){
+      let firstVisible=null;
+      for(const opt of sel.options){
+        const match=opt.textContent.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes(q);
+        opt.hidden=!match;
+        if(match&&!firstVisible)firstVisible=opt;
+      }
+      if(firstVisible&&sel.selectedOptions[0]?.hidden){sel.value=firstVisible.value;}
+      if(updateLootPlacementPreview(sel.form,currentView(),gmUI()))applyPortraits(dialog);
+    }
+  }
+  if(event.target?.closest?.('[data-form="lootPlace"]')){
+    if(updateLootPlacementPreview(event.target.form,currentView(),gmUI()))applyPortraits(dialog);
+  }
+  if(event.target?.closest?.('[data-form="explorePlace"],[data-form="regionCreate"]'))updateVttObjectPreview(event.target.form);
 });
 dialog.addEventListener('change',event=>{
   if(event.target?.closest?.('[data-form="cinematicStart"]'))updateCinematicStudioPreview(event.target.form);
+  if(event.target?.closest?.('[data-form="lootPlace"]')){
+    if(updateLootPlacementPreview(event.target.form,currentView(),gmUI()))applyPortraits(dialog);
+  }
+  if(event.target?.closest?.('[data-form="regionCreate"]')){
+    const regForm=event.target.form;
+    if(event.target.name==='sceneTarget'&&regForm.elements.trigger)regForm.elements.trigger.value='scene/'+event.target.value;
+    if(event.target.name==='cinematicTarget'&&regForm.elements.trigger)regForm.elements.trigger.value='cinematic/'+event.target.value;
+    updateVttObjectPreview(regForm);
+  }
+  if(event.target?.closest?.('[data-form="explorePlace"]'))updateVttObjectPreview(event.target.form);
   if(event.target.matches('[data-forge-file]')){
     const file=event.target.files?.[0],form=event.target.form;
     if(file&&form&&typeof URL?.createObjectURL==='function'){
@@ -3284,6 +3580,23 @@ function activateVaultCanvas(){
 
 main.addEventListener('input',event=>{
   const field=event.target;
+  if (field.matches('[data-sheets-search]')) {
+    sheetsQuery=field.value;
+    const grid=$('[data-sheets-grid]',main);
+    if(grid){
+      const q=normalizeSearch(sheetsQuery);
+      const filtered=(current.state.characters||[]).filter(c=>{
+        if(current.master){
+          if(sheetsFilter==='players'&&c.characterType==='npc')return false;
+          if(sheetsFilter==='npcs'&&c.characterType!=='npc')return false;
+          if(sheetsFilter==='hidden'&&!c.hidden)return false;
+        }
+        return !q||normalizeSearch(c.name+' '+(c.concept||'')).includes(q);
+      });
+      grid.innerHTML=characterCards(filtered);
+      applyPortraits(grid);
+    }
+  }
   if (field.matches('[data-effect-volume]')) audioPlayer.setVolume(field.value/100);
   if (field.matches('[data-sheet-formula]')) {sheetView.formula=field.value;sheetView.dice=[];}
   if (field.matches('[data-sheet-bonus]')) sheetView.bonus=field.value;
@@ -3436,7 +3749,7 @@ async function refreshAudio(fast=false) {
     const motionOnly=fast&&motion&&started-lastFullSync<400;
     if(!motionOnly)lastFullSync=started;
     const tableQuery=motionOnly?'&motionOnly=1':patrol?'&table=1&patrolRev='+sceneRevision:tableVisible()&&!tableLive.connected?'&table=1':'';
-    if(!motion)tabletop.syncPoints?.();
+    if(!motion){tabletop.syncPoints?.();tabletop.syncMovingTokens?.(null);}
     const motionQuery=motion?'&'+new URLSearchParams(motion):'';
     const row=await request('/'+access.id+'/sync?checks='+encodeURIComponent(checkStamp)+'&checkRev='+Math.max(current.rev,sceneRevision)+'&rollVersion='+encodeURIComponent(latestRollVersion)+'&messageVersion='+encodeURIComponent(latestMessageVersion)+tableQuery+motionQuery,{signal:controller.signal},access).then(response=>response.json());
     if (access!==credentials) return;
@@ -3445,6 +3758,7 @@ async function refreshAudio(fast=false) {
       if(!latest||latest.dragId!==motion.dragId||latest.exploreScene!==motion.exploreScene||row.rev<Math.max(current.rev,sceneRevision))return;
       if(Math.hypot(latest.x-motion.x,latest.y-motion.y)>1){scheduleMotionSync();return;}
       tabletop.syncPoints(row.state.movingPoints??null);
+      if(Array.isArray(row.state.movingTokens))tabletop.syncMovingTokens?.(row.state.movingTokens);
       if(motionOnly){if(row.state.ambient)audioPlayer.syncAmbient(row.state.ambient);return;}
     }
     if(tableVisible()&&Array.isArray(row.state.speakingTokens)){const ids=row.state.speakingTokens;showSpeech([...speechTimers.keys()].filter(id=>!ids.includes(id)),false);showSpeech(ids,true);}

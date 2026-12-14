@@ -250,9 +250,13 @@ export function campaignAudio(dock,fetchClip,report,control) {
       toggle.ariaPressed=String(enabled&&!blocked);
       const slider=localControls.querySelector('[data-music-volume]');
       slider.value=musicVolume;
+      const musicOut=localControls.querySelector('[data-music-volume-out]');if(musicOut)musicOut.textContent=Math.round(musicVolume)+'%';
       const effects=localControls.querySelector('[data-overlay-effect-volume]');if(effects)effects.value=Math.round(volume*100);
+      const effectOut=localControls.querySelector('[data-effect-volume-out]');if(effectOut)effectOut.textContent=Math.round(volume*100)+'%';
       const launcher=localControls.querySelector('[data-audio-panel-toggle]');
       if(launcher){launcher.title=enabled&&!blocked?'Controles de áudio · som ativado':'Controles de áudio · som silenciado';launcher.classList.toggle('is-muted',!enabled||blocked);}
+      const pill=localControls.querySelector('[data-audio-pill]');
+      if(pill)pill.classList.toggle('is-muted',!enabled||blocked);
     }
     const playerStatus=dock.querySelector('[data-player-status]');
     if (playerStatus) {

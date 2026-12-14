@@ -66,24 +66,74 @@
       <section id="check-inbox" aria-label="Pedidos de teste do mestre" hidden></section>
       <main id="main" tabindex="-1"><p>Carregando campanha…</p></main>
       <section id="audio-controls" aria-label="Som nesta aba" hidden>
-        <button type="button" class="audio-launcher" data-audio-panel-toggle aria-expanded="false" aria-controls="audio-options" aria-label="Abrir controles de áudio" title="Controles de áudio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4zM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/></svg></button>
+        <div class="audio-pill" data-audio-pill>
+          <button type="button" class="audio-pill-quick" data-audio-pill-play data-act="trackCommand" data-id="pause" aria-label="Pausar ou retomar trilha" title="Pausar/Retomar na mesa" hidden>⏸</button>
+          <button type="button" class="audio-launcher" data-audio-panel-toggle aria-expanded="false" aria-controls="audio-options" aria-label="Abrir controles de áudio" title="Controles de áudio">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4zM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/></svg>
+            <span class="audio-pill-text" data-audio-pill-text>Áudio</span>
+            <span class="audio-pill-badge" data-audio-pill-badge hidden></span>
+          </button>
+          <button type="button" class="audio-pill-quick is-danger" data-audio-pill-panic data-act="audioPanicStop" aria-label="Parar todo o áudio da mesa" title="Parar tudo na mesa" hidden>⏹</button>
+        </div>
         <section id="audio-options" class="audio-options" data-audio-panel aria-label="Opções de áudio" hidden>
-          <div class="audio-options-heading"><strong>Áudio da mesa</strong><button type="button" class="btn small ghost" data-audio-panel-close aria-label="Fechar controles de áudio">×</button></div>
-        <button type="button" class="btn small" data-act="audioToggle" aria-pressed="false">Ativar som</button>
-        <label>Volume da música<input aria-label="Volume da música nesta aba" type="range" min="0" max="100" value="65" data-music-volume></label>
-        <label>Volume dos efeitos<input aria-label="Volume dos efeitos nesta aba" type="range" min="0" max="100" value="65" data-overlay-effect-volume></label>
-        <details id="master-soundboard" class="sound-dock" hidden open><summary class="btn small">Soundboard da sessão</summary><div data-sound-dock-body></div></details>
-        <details id="master-playlist" hidden>
-          <summary class="btn small">Playlist <span aria-hidden="true">⌃</span></summary>
-          <section class="music-dock-panel" aria-label="Playlist do mestre">
-            <div class="music-dock-heading"><strong>Playlist da sessão</strong><button type="button" class="btn small" data-playlist-close aria-label="Recolher playlist">×</button></div>
-            <div class="music-dock-now" data-playlist-now></div>
-            <label class="music-dock-volume">Volume da música na mesa <input type="range" min="0" max="100" value="70" aria-label="Volume da música na mesa" data-playlist-volume></label>
-            <label class="music-dock-search">Buscar faixa<input type="search" placeholder="Nome ou etiqueta" aria-label="Buscar faixa na playlist" data-playlist-search></label>
-            <div data-playlist-library></div>
-          </section>
-        </details>
-        <button type="button" class="btn small" data-act="nav" data-id="audio">Áudio ↗</button>
+          <header class="audio-deck-head">
+            <div class="audio-deck-now">
+              <span class="audio-deck-dot" data-audio-deck-dot aria-hidden="true"></span>
+              <div class="audio-deck-now-text">
+                <strong data-audio-deck-title>Áudio da mesa</strong>
+                <small data-audio-deck-sub>Silêncio na mesa</small>
+              </div>
+            </div>
+            <div class="audio-deck-head-actions">
+              <button type="button" class="btn small ghost" data-audio-deck-play data-act="trackCommand" data-id="pause" title="Pausar/Retomar na mesa" hidden>⏸</button>
+              <button type="button" class="btn small ghost danger" data-audio-deck-panic data-act="audioPanicStop" title="Parar trilha e todos os efeitos na mesa" hidden>Parar tudo</button>
+              <button type="button" class="btn small ghost" data-audio-pin aria-pressed="false" title="Fixar painel aberto enquanto usa o mapa" hidden>📌</button>
+              <button type="button" class="btn small ghost" data-audio-panel-close aria-label="Fechar controles de áudio">×</button>
+            </div>
+          </header>
+          <nav class="audio-deck-tabs" data-audio-deck-tabs role="tablist" aria-label="Seções do controle de áudio" hidden>
+            <button type="button" class="audio-deck-tab" data-audio-tab="effects" role="tab" aria-selected="true">🔊 Efeitos</button>
+            <button type="button" class="audio-deck-tab" data-audio-tab="music" role="tab" aria-selected="false">🎵 Trilha</button>
+            <button type="button" class="audio-deck-tab" data-audio-tab="mixer" role="tab" aria-selected="false">🎛️ Volumes</button>
+          </nav>
+          <div class="audio-deck-pane" data-audio-pane="effects" hidden>
+            <div id="master-soundboard" class="sound-dock" hidden><div data-sound-dock-body></div></div>
+          </div>
+          <div class="audio-deck-pane" data-audio-pane="music" hidden>
+            <div id="master-playlist" hidden>
+              <section class="music-dock-panel" aria-label="Playlist do mestre">
+                <div class="music-dock-now" data-playlist-now></div>
+                <label class="audio-slider-row">
+                  <span>Volume da música na mesa (todos)</span>
+                  <output data-playlist-volume-out>70%</output>
+                  <input type="range" min="0" max="100" value="70" aria-label="Volume da música na mesa" data-playlist-volume>
+                </label>
+                <label class="music-dock-search"><input type="search" placeholder="Buscar faixa ou etiqueta..." aria-label="Buscar faixa na playlist" data-playlist-search></label>
+                <div data-playlist-library></div>
+              </section>
+            </div>
+          </div>
+          <div class="audio-deck-pane" data-audio-pane="mixer">
+            <div class="audio-mixer-group">
+              <div class="audio-mixer-head">
+                <span>Seu fone (nesta aba)</span>
+                <button type="button" class="btn small" data-act="audioToggle" aria-pressed="false">Ativar som</button>
+              </div>
+              <label class="audio-slider-row">
+                <span>Volume da música</span>
+                <output data-music-volume-out>65%</output>
+                <input aria-label="Volume da música nesta aba" type="range" min="0" max="100" value="65" data-music-volume>
+              </label>
+              <label class="audio-slider-row">
+                <span>Volume dos efeitos</span>
+                <output data-effect-volume-out>65%</output>
+                <input aria-label="Volume dos efeitos nesta aba" type="range" min="0" max="100" value="65" data-overlay-effect-volume>
+              </label>
+            </div>
+            <div class="audio-mixer-footer">
+              <button type="button" class="btn small ghost" data-act="nav" data-id="audio">Abrir estúdio de Áudio ↗</button>
+            </div>
+          </div>
         </section>
       </section>
       <footer>Forja de Mesas</footer>

@@ -385,7 +385,7 @@ export function normalizeTable(state) {
   const lights=(Array.isArray(value.lights)?value.lights:[]).slice(0,48)
     .filter(l=>l&&clean(l.id,80)&&[l.x,l.y,l.radius].every(Number.isFinite)&&/^#[a-f0-9]{6}$/i.test(l.color))
     .map(l=>({id:clean(l.id,80),x:clamp(l.x,0,grid.columns),y:clamp(l.y,0,grid.rows),
-      radius:clamp(l.radius,.25,80),color:l.color.toLowerCase(),...(l.scope==='local'?{scope:'local'}:{}),...(l.angle>0&&l.angle<360?{angle:bounded(l.angle,1,360,360),rotation:normalizeRotation(l.rotation)}:{})}));
+      radius:clamp(l.radius,.25,80),color:l.color.toLowerCase(),...(l.scope==='local'?{scope:'local'}:{}),...(['torch','pulse','candle'].includes(l.animation)?{animation:l.animation}:{}),...(l.angle>0&&l.angle<360?{angle:bounded(l.angle,1,360,360),rotation:normalizeRotation(l.rotation)}:{})}));
   const saved=value.atmosphere||{},atmosphere={
     toneOpacity:integer(saved.toneOpacity,0,100,100),
     weather:Object.hasOwn(weatherNames,saved.weather)?saved.weather:'clear',
@@ -893,6 +893,11 @@ export function mutateTable(state,action,data,master,actorName=master?'Mestre':'
     if(data.scope!==undefined){
       if(!['local','global'].includes(data.scope))fail(400,'Visibilidade da luz inválida.');
       light.scope=data.scope;
+    }
+    if(data.animation!==undefined){
+      if(!['static','torch','pulse','candle'].includes(data.animation))fail(400,'Animação de luz inválida.');
+      if(data.animation==='static')delete light.animation;
+      else light.animation=data.animation;
     }
     if(data.angle!==undefined)light.angle=requireRange(data.angle,1,360,'Abertura');
     if(data.rotation!==undefined)light.rotation=normalizeRotation(requireRange(data.rotation,0,360,'Direção'));

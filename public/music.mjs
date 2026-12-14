@@ -175,58 +175,74 @@ export function createMusicLibrary() {
 }
 
 
-export function renderMusicDockLibrary(row,ui,query='') {
+export function renderMusicDockLibrary(row,ui,query='',tag='') {
   if (!row.master) return '';
   const {esc,button}=ui;
   const {sessions,session,track:active}=musicState(row);
   if (!sessions.length) return '<p class="music-dock-empty">Prepare sua playlist adicionando as músicas que deseja usar.</p>'+button('Criar sessão','musicSessionNew','small');
-  const selector='<label>Sessão<select data-playlist-session aria-label="Sessão da playlist">'+sessions.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===session.id?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></label>';
-  const tracks=(session?.tracks||[]).filter(track=>normalize(track.title+' '+(track.tag||'')).includes(normalize(query)));
+  const selector='<label class="music-dock-session"><span>Sessão</span><select data-playlist-session aria-label="Sessão da playlist">'+sessions.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===session.id?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></label>';
+  const allTracks=session?.tracks||[];
+  const tags=[...new Set(allTracks.map(t=>t.tag).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const activeTag=tags.includes(tag)?tag:'';
+  const chips=tags.length?'<div class="music-dock-tags" role="group" aria-label="Filtrar por etiqueta">'+
+    '<button type="button" class="btn small '+(!activeTag?'primary':'ghost')+'" data-playlist-tag-chip="">Todas</button>'+
+    tags.map(t=>'<button type="button" class="btn small '+(activeTag===t?'primary':'ghost')+'" data-playlist-tag-chip="'+esc(t)+'">'+esc(t)+'</button>').join('')+
+  '</div>':'';
+  const tracks=allTracks.filter(track=>(!activeTag||track.tag===activeTag)&&normalize(track.title+' '+(track.tag||'')).includes(normalize(query)));
   const list=tracks.length?'<ul class="music-dock-tracks">'+tracks.map(track=>{
     const current=active&&!active.stopped&&active.source?.sessionId===session.id&&active.source?.itemId===track.id;
     return '<li><button type="button" class="music-dock-track'+(current?' is-current':'')+'" data-act="musicTrackPlay" data-id="'+esc(session.id+'/'+track.id)+'" '+(current?'aria-current="true"':'')+'><span><strong>'+esc(track.title)+'</strong>'+(track.tag?'<small>'+esc(track.tag)+'</small>':'')+'</span><span>'+(current&&active.playing?'Reiniciar':'Tocar')+'</span></button></li>';
-  }).join('')+'</ul>':'<p class="music-dock-empty">'+((session?.tracks||[]).length?'Nenhuma faixa corresponde à busca.':'Esta sessão ainda não tem músicas.')+'</p>';
-  return selector+list+button('Adicionar música','musicTrackNew','small','',session.id);
+  }).join('')+'</ul>':'<p class="music-dock-empty">'+(allTracks.length?'Nenhuma faixa corresponde à busca.':'Esta sessão ainda não tem músicas.')+'</p>';
+  return selector+chips+list+button('Adicionar música','musicTrackNew','small ghost','plus',session.id);
 }
 
 export function createMusicDock(root,ui) {
   const playing=root.querySelector('[data-playlist-now]');
   const library=root.querySelector('[data-playlist-library]');
   const volume=root.querySelector('[data-playlist-volume]');
+  const volumeOut=root.querySelector('[data-playlist-volume-out]');
   const search=root.querySelector('[data-playlist-search]');
   let row;
   let query='';
+  let activeTag='';
   let libraryHTML='';
   let playingHTML='';
   function update() {
-    const nextLibrary=renderMusicDockLibrary(row,ui,query);
+    const nextLibrary=renderMusicDockLibrary(row,ui,query,activeTag);
     if (nextLibrary!==libraryHTML) {
       const panel=root.querySelector('.music-dock-panel');
-      const scroll=panel.scrollTop;
+      const scroll=panel?.scrollTop||0;
       library.innerHTML=nextLibrary;libraryHTML=nextLibrary;
-      panel.scrollTop=scroll;
+      if(panel)panel.scrollTop=scroll;
     }
     const nextPlaying=nowPlaying(row,ui,row.serverTime||Date.now());
     if(nextPlaying!==playingHTML) {playing.innerHTML=nextPlaying;playingHTML=nextPlaying;}
-    if (document.activeElement!==volume) volume.value=musicState(row).volume;
+    const vol=musicState(row).volume;
+    if (document.activeElement!==volume) volume.value=vol;
+    if (volumeOut) volumeOut.textContent=Math.round(Number(volume.value??vol))+'%';
   }
-  function close() {root.open=false;root.querySelector('summary').focus();}
-  root.addEventListener('click',event=>{if(event.target.closest('[data-playlist-close]'))close();});
+  function close() {root.open=false;root.querySelector('summary')?.focus();}
+  root.addEventListener('click',event=>{
+    if(event.target.closest('[data-playlist-close]'))close();
+    const chip=event.target.closest('[data-playlist-tag-chip]');
+    if(chip&&row?.master){activeTag=chip.dataset.playlistTagChip||'';update();}
+  });
   root.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&root.open) {event.preventDefault();event.stopPropagation();close();}
   });
   root.addEventListener('input',event=>{
     if (event.target===search&&row?.master) {query=search.value;update();}
+    if (event.target===volume&&volumeOut) {volumeOut.textContent=Math.round(Number(volume.value))+'%';}
   });
   return {
     sync(next) {
       if (!next.master||!next.id) {
-        root.hidden=true;root.open=false;row=null;query='';search.value='';
+        root.hidden=true;root.open=false;row=null;query='';activeTag='';search.value='';
         playing.innerHTML='';library.innerHTML='';libraryHTML='';playingHTML='';
         return;
       }
       if (row?.id!==next.id) {
-        root.open=false;query='';search.value='';libraryHTML='';playingHTML='';row=null;
+        root.open=false;query='';activeTag='';search.value='';libraryHTML='';playingHTML='';row=null;
       } else if ((row.rev??0)>(next.rev??0)) return;
       const music=next.state.audio?.music||{};
       const sessions=Array.isArray(music.sessions)?music.sessions:row?.state.audio?.music?.sessions||[];
@@ -236,20 +252,122 @@ export function createMusicDock(root,ui) {
   };
 }
 
-// Persistent small launcher: opening the controls never changes playback.
+// Persistent Dynamic Pill + Audio Deck: strict immersion masking for players (no track titles exposed).
 export function createAudioPopover(root,{document:doc=globalThis.document}={}){
  const panel=root.querySelector('[data-audio-panel]'),trigger=root.querySelector('[data-audio-panel-toggle]');
- let identity='',opened=false;
+ const tabsNav=root.querySelector('[data-audio-deck-tabs]');
+ const pinBtn=root.querySelector('[data-audio-pin]');
+ let identity='',opened=false,pinned=false,activeTab='effects',isMaster=false;
+
+ function applyTabs(){
+  const effectiveTab=isMaster?activeTab:'mixer';
+  if(tabsNav)tabsNav.hidden=!isMaster;
+  if(pinBtn){pinBtn.hidden=!isMaster;pinBtn.setAttribute?.('aria-pressed',String(pinned));pinBtn.classList?.toggle?.('is-pinned',pinned);}
+  for(const tab of root.querySelectorAll?.('[data-audio-tab]')||[]){
+   tab.setAttribute('aria-selected',String(tab.dataset.audioTab===effectiveTab));
+  }
+  for(const pane of root.querySelectorAll?.('[data-audio-pane]')||[]){
+   pane.hidden=pane.dataset.audioPane!==effectiveTab;
+  }
+ }
+
  function setOpen(value,focus=false){
-  opened=Boolean(value);panel.hidden=!opened;trigger.setAttribute('aria-expanded',String(opened));trigger.setAttribute('aria-label',opened?'Fechar controles de áudio':'Abrir controles de áudio');
+  opened=Boolean(value);
+  if(!opened)pinned=false;
+  panel.hidden=!opened;
+  trigger.setAttribute('aria-expanded',String(opened));
+  trigger.setAttribute('aria-label',opened?'Fechar controles de áudio':'Abrir controles de áudio');
+  if(pinBtn){pinBtn.setAttribute?.('aria-pressed',String(pinned));pinBtn.classList?.toggle?.('is-pinned',pinned);}
   if(!opened&&focus)trigger.focus();
  }
+
+ function updateLiveStatus(row){
+  const master=Boolean(row?.master);
+  const audio=row?.state?.audio||{};
+  const track=audio.track&&!audio.track.stopped?audio.track:null;
+  const playing=Boolean(track?.playing);
+  const loops=(audio.soundboard?.loops||audio.soundboard?.activeLoops||[]).length;
+  const active=Boolean(playing||loops>0);
+
+  const pill=root.querySelector?.('[data-audio-pill]');
+  if(pill){pill.classList?.toggle?.('is-live',active);pill.classList?.toggle?.('is-master',master);}
+  const pillText=root.querySelector?.('[data-audio-pill-text]');
+  if(pillText){
+   // Never leak track titles to players — preserves immersion.
+   pillText.textContent=master?(track?.title||'Áudio'):(active?'Áudio da mesa':'Áudio');
+  }
+  const pillBadge=root.querySelector?.('[data-audio-pill-badge]');
+  if(pillBadge){
+   pillBadge.hidden=!master||!loops;
+   pillBadge.textContent=loops===1?'1 loop':loops+' loops';
+  }
+  const pillPlay=root.querySelector?.('[data-audio-pill-play]');
+  if(pillPlay){
+   pillPlay.hidden=!master||!track;
+   pillPlay.textContent=playing?'⏸':'▶';
+   if(pillPlay.dataset)pillPlay.dataset.id=playing?'pause':'play';
+   pillPlay.title=playing?'Pausar trilha na mesa':'Retomar trilha na mesa';
+  }
+  const pillPanic=root.querySelector?.('[data-audio-pill-panic]');
+  if(pillPanic)pillPanic.hidden=!master||!active;
+
+  const deckDot=root.querySelector?.('[data-audio-deck-dot]');
+  if(deckDot)deckDot.classList?.toggle?.('is-live',active);
+  const deckTitle=root.querySelector?.('[data-audio-deck-title]');
+  if(deckTitle){
+   deckTitle.textContent=master?(track?.title||'Áudio da mesa'):'Áudio da mesa';
+  }
+  const deckSub=root.querySelector?.('[data-audio-deck-sub]');
+  if(deckSub){
+   if(master){
+    const parts=[];
+    if(track)parts.push(playing?'Tocando na mesa':'Trilha pausada');
+    if(loops)parts.push(loops===1?'1 loop ativo':loops+' loops ativos');
+    deckSub.textContent=parts.join(' · ')||'Silêncio na mesa';
+   }else{
+    deckSub.textContent=active?'Som ambiente ativo na mesa':'Volume exclusivo desta aba';
+   }
+  }
+  const deckPlay=root.querySelector?.('[data-audio-deck-play]');
+  if(deckPlay){
+   deckPlay.hidden=!master||!track;
+   deckPlay.textContent=playing?'⏸':'▶';
+   if(deckPlay.dataset)deckPlay.dataset.id=playing?'pause':'play';
+  }
+  const deckPanic=root.querySelector?.('[data-audio-deck-panic]');
+  if(deckPanic)deckPanic.hidden=!master||!active;
+ }
+
  root.addEventListener('click',event=>{
   if(event.target.closest('[data-audio-panel-toggle]'))setOpen(!opened);
   else if(event.target.closest('[data-audio-panel-close]'))setOpen(false,true);
+  else if(event.target.closest('[data-audio-pin]')&&isMaster){
+   pinned=!pinned;
+   if(pinBtn){pinBtn.setAttribute?.('aria-pressed',String(pinned));pinBtn.classList?.toggle?.('is-pinned',pinned);}
+  }else{
+   const tab=event.target.closest('[data-audio-tab]');
+   if(tab&&isMaster){activeTab=tab.dataset.audioTab||'effects';applyTabs();}
+  }
  });
- doc?.addEventListener?.('click',event=>{if(opened&&!root.contains(event.target))setOpen(false);});
+ doc?.addEventListener?.('click',event=>{if(opened&&!pinned&&!root.contains(event.target))setOpen(false);});
  doc?.addEventListener?.('keydown',event=>{if(event.key==='Escape'&&opened){event.preventDefault();setOpen(false,true);}});
  setOpen(false);
- return {sync(row){const next=(row.id||'')+'/'+Boolean(row.master);if(next!==identity||row.needsCharacter){setOpen(false);root.querySelector('#master-playlist').open=false;identity=next;}},get open(){return opened;}};
+ return {
+  sync(row){
+   const next=(row.id||'')+'/'+Boolean(row.master);
+   isMaster=Boolean(row.master);
+   if(next!==identity||row.needsCharacter){
+    setOpen(false);
+    const playlist=root.querySelector('#master-playlist');
+    if(playlist)playlist.open=false;
+    activeTab=isMaster?'effects':'mixer';
+    identity=next;
+   }
+   applyTabs();
+   updateLiveStatus(row);
+  },
+  get open(){return opened;},
+  get pinned(){return pinned;},
+  get tab(){return isMaster?activeTab:'mixer';}
+ };
 }

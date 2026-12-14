@@ -44,6 +44,7 @@ export const staticFiles = Object.freeze({
   '/music.mjs': 'public/music.mjs',
   '/narration-style.mjs': 'narration-style.mjs',
   '/narration.mjs': 'public/narration.mjs',
+  '/npc-studio.mjs': 'public/npc-studio.mjs',
   '/player-access.mjs': 'public/player-access.mjs',
   '/rolls.css': 'public/rolls.css',
   '/rolls.mjs': 'public/rolls.mjs',
@@ -69,6 +70,7 @@ export const staticFiles = Object.freeze({
   '/soundboard.css': 'public/soundboard.css',
   '/soundboard.mjs': 'public/soundboard.mjs',
   '/style.css': 'public/style.css',
+  '/table-lighting.mjs': 'public/table-lighting.mjs',
   '/table-live.mjs': 'public/table-live.mjs',
   '/table-model.mjs': 'table-model.mjs',
   '/table-rolls.mjs': 'public/table-rolls.mjs',
@@ -81,7 +83,8 @@ export const staticFiles = Object.freeze({
   '/token-voice.mjs': 'public/token-voice.mjs',
   '/tokens.css': 'public/tokens.css',
   '/vault-canvas.mjs': 'public/vault-canvas.mjs',
-  '/vision-model.mjs': 'vision-model.mjs'
+  '/vision-model.mjs': 'vision-model.mjs',
+  '/vtt-object-studios.mjs': 'public/vtt-object-studios.mjs'
 });
 
 export const sharedServerModules = Object.freeze([

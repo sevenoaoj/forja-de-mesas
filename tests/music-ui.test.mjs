@@ -160,3 +160,69 @@ test('botão de áudio abre e fecha opções, preserva abertura no sync e limpa 
  fire(root,'click',target('[data-audio-panel-toggle]'));popover.sync({...row,id:'another',master:false});assert.equal(popover.open,false);
  fire(root,'click',target('[data-audio-panel-toggle]'));fire(root,'click',target('[data-audio-panel-close]'));assert.equal(popover.open,false);
 });
+
+test('Pílula Viva e Audio Deck protegem imersão dos jogadores, fixam com Pin e oferecem chips de etiqueta',()=>{
+ const root=new EventTarget(),doc=new EventTarget();
+ const makeNode=(dataset={})=>{const classes=new Set();return {dataset,hidden:false,textContent:'',attributes:{},classes,classList:{toggle(k,v){v?classes.add(k):classes.delete(k);}},setAttribute(k,v){this.attributes[k]=v;},focus(){this.focused=true;}};};
+ const map=new Map([
+  ['[data-audio-panel]',makeNode()],
+  ['[data-audio-panel-toggle]',makeNode()],
+  ['[data-audio-deck-tabs]',makeNode()],
+  ['[data-audio-pin]',makeNode()],
+  ['[data-audio-pill]',makeNode()],
+  ['[data-audio-pill-text]',makeNode()],
+  ['[data-audio-pill-badge]',makeNode()],
+  ['[data-audio-pill-play]',makeNode()],
+  ['[data-audio-pill-panic]',makeNode()],
+  ['[data-audio-deck-dot]',makeNode()],
+  ['[data-audio-deck-title]',makeNode()],
+  ['[data-audio-deck-sub]',makeNode()],
+  ['[data-audio-deck-play]',makeNode()],
+  ['[data-audio-deck-panic]',makeNode()],
+  ['#master-playlist',{open:false}]
+ ]);
+ const tabs=[makeNode({audioTab:'effects'}),makeNode({audioTab:'music'}),makeNode({audioTab:'mixer'})];
+ const panes=[makeNode({audioPane:'effects'}),makeNode({audioPane:'music'}),makeNode({audioPane:'mixer'})];
+ root.querySelector=sel=>map.get(sel)||null;
+ root.querySelectorAll=sel=>sel==='[data-audio-tab]'?tabs:sel==='[data-audio-pane]'?panes:[];
+ root.contains=node=>Boolean(node?.inside);
+ const fire=(where,type,node,extra={})=>{const event=new Event(type,{cancelable:true});Object.defineProperties(event,{target:{value:node},...Object.fromEntries(Object.entries(extra).map(([k,v])=>[k,{value:v}]))});where.dispatchEvent(event);};
+ const popover=createAudioPopover(root,{document:doc});
+
+ const liveRow=structuredClone(row);
+ liveRow.state.audio.track={video:'M7lc1UVf-VE',title:'Chefe Final · Emboscada',playing:true,changed:1000};
+ liveRow.state.audio.soundboard={activeLoops:[{soundId:'rain'},{soundId:'fire'}]};
+
+ // Mestre vê título real, badge de loops, controles rápidos e aba padrão 'effects'
+ popover.sync(liveRow);
+ assert.equal(popover.tab,'effects');
+ assert.equal(map.get('[data-audio-pill-text]').textContent,'Chefe Final · Emboscada');
+ assert.equal(map.get('[data-audio-pill-badge]').textContent,'2 loops');
+ assert.equal(map.get('[data-audio-pill-play]').hidden,false);
+ assert.equal(map.get('[data-audio-pill-panic]').hidden,false);
+
+ // Pin mantém aberto ao clicar fora; Escape fecha
+ fire(root,'click',{closest:s=>s==='[data-audio-panel-toggle]'});
+ fire(root,'click',{closest:s=>s==='[data-audio-pin]'});
+ assert.equal(popover.pinned,true);
+ fire(doc,'click',{});
+ assert.equal(popover.open,true);
+ fire(doc,'keydown',{},{key:'Escape'});
+ assert.equal(popover.open,false);
+
+ // Jogador NUNCA vê nome da faixa, nem controles do mestre, nem abas
+ popover.sync({...liveRow,master:false});
+ assert.equal(popover.tab,'mixer');
+ assert.equal(map.get('[data-audio-pill-text]').textContent,'Áudio da mesa');
+ assert.equal(map.get('[data-audio-deck-title]').textContent,'Áudio da mesa');
+ assert.ok(!map.get('[data-audio-pill-text]').textContent.includes('Emboscada'));
+ assert.equal(map.get('[data-audio-pill-play]').hidden,true);
+ assert.equal(map.get('[data-audio-pill-panic]').hidden,true);
+ assert.equal(map.get('[data-audio-deck-tabs]').hidden,true);
+
+ // Chips de etiqueta filtram corretamente na playlist do deck
+ const byTag=renderMusicDockLibrary(row,ui,'','Calma');
+ assert.ok(byTag.includes('Águas distantes'));
+ assert.ok(!byTag.includes('Escolha &lt;privada&gt;'));
+ assert.ok(byTag.includes('data-playlist-tag-chip="Calma"'));
+});

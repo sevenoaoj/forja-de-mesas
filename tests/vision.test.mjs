@@ -309,3 +309,57 @@ test('gatilho de cinemática toca uma única vez por entrada',async()=>{
  await ok(await r.action('tokenMove',{id:'lyra',x:4,y:2},r.member));
  assert.equal((await r.view(r.member)).state.cinematic.id,run.id);
 });
+
+test('névoa de guerra aplica perfis de suavidade e contraste sem vazar áreas inexploradas e sem feTurbulence por frame',()=>{
+ const row={id:'soft-war',master:false,characterId:'hero-sheet',state:{table:{darkness:{mode:'individual'}},tokens:[hero]}};
+ const table={grid,darkness:{enabled:true,level:100,mode:'individual'},fog:{enabled:true,mode:'war',memory:{'hero-sheet':['f']}},walls:[{x:6,y:2,toX:6,toY:8,kind:'wall'}]};
+ const soft=renderDarkness(row,table,[hero],{fogSoftness:'soft',memoryContrast:'light'});
+ assert.match(soft,/feMorphology operator="erode" radius="0\.1"/);
+ assert.match(soft,/feGaussianBlur stdDeviation="0\.32"/);
+ assert.match(soft,/feMorphology operator="dilate"/);
+ assert.match(soft,/clip-path="url\(#vision-soft-war-explored\)"/);
+ assert.match(soft,/fill="rgb\(110,110,110\)"/);
+ assert.doesNotMatch(soft,/feTurbulence/);
+ const sharp=renderDarkness(row,table,[hero],{fogSoftness:'sharp',memoryContrast:'dark'});
+ assert.doesNotMatch(sharp,/operator="erode"/);
+ assert.match(sharp,/fill="rgb\(190,190,190\)"/);
+ let writes=0;
+ const node={dataset:{visionSource:'0'},setAttribute(){},querySelector:()=>({setAttribute(){}})};
+ const host={set innerHTML(_v){writes++;},querySelectorAll:()=>[node],querySelector:()=>({setAttribute(){}})};
+ updateDarkness(host,row,table,[hero],{fogSoftness:'soft',memoryContrast:'medium'});assert.equal(writes,1);
+ updateDarkness(host,row,table,[{...hero,x:5,rotation:45}],{fogSoftness:'soft',memoryContrast:'medium'});assert.equal(writes,1);
+ updateDarkness(host,row,table,[{...hero,x:5,rotation:45}],{fogSoftness:'ethereal',memoryContrast:'medium'});assert.equal(writes,2);
+});
+
+test('visão durante arraste entrega tokens avistados em tempo real, bloqueia parede fechada e nunca vaza hidden',async()=>{
+ const r=await room();
+ await ok(await r.action('tableSettings',{fogMode:'war',fogEnabled:true,darkness:{enabled:true,mode:'individual'}}));
+ await ok(await r.action('tokenUpdate',{id:'lyra',vision:{enabled:true,range:6,angle:360}}));
+ await ok(await r.action('tokenMove',{id:'lyra',x:1,y:2}));
+ await ok(await r.action('tokenMove',{id:'dorian',x:10,y:2}));
+ await ok(await r.action('tokenAdd',{name:'Segredo',x:9,y:2,hidden:true}));
+ await ok(await r.action('tableWallAdd',{kind:'wall',x:13,y:0,toX:13,toY:10}));
+ await ok(await r.action('tokenAdd',{name:'AtrasDaParede',x:15,y:2}));
+ const sceneId=(await r.view()).state.sceneId;
+ // Antes de arrastar, Lyra (x=1) não vê Dorian (x=10)
+ assert.equal((await r.view(r.member)).state.tokens.some(t=>t.id==='dorian'),false);
+ // Durante o arraste até x=8, Lyra passa a ver Dorian imediatamente em movingTokens, mas não vê Segredo (hidden) nem AtrasDaParede
+ const drag=await ok(await r.call(r.base+'/sync?motionOnly=1&moving=lyra&x=8&y=2&rotation=0&exploreScene='+encodeURIComponent(sceneId)+'&dragId=d1','GET',r.member));
+ assert.ok(Array.isArray(drag.state.movingTokens));
+ assert.equal(drag.state.movingTokens.some(t=>t.id==='dorian'),true);
+ assert.equal(drag.state.movingTokens.some(t=>t.name==='Segredo'),false);
+ assert.equal(drag.state.movingTokens.some(t=>t.name==='AtrasDaParede'),false);
+ // Tentativa de atravessar parede fechada para espiar x=15 é bloqueada por resolveTokenPath
+ const cheat=await ok(await r.call(r.base+'/sync?motionOnly=1&moving=lyra&x=15&y=2&rotation=0&exploreScene='+encodeURIComponent(sceneId)+'&dragId=d2','GET',r.member));
+ assert.equal(cheat.state.movingTokens.some(t=>t.name==='AtrasDaParede'),false);
+});
+
+test('emissores de luz aceitam animação orgânica e recusam valor inválido',async()=>{
+ const r=await room();
+ const saved=await ok(await r.action('tableLightSet',{x:5,y:5,radius:4,color:'#ffb347',animation:'torch'}));
+ const light=saved.state.table.lights.at(-1);
+ assert.equal(light.animation,'torch');
+ const updated=await ok(await r.action('tableLightSet',{id:light.id,x:5,y:5,radius:4,color:'#ffb347',animation:'static'}));
+ assert.equal(updated.state.table.lights.find(l=>l.id===light.id).animation,undefined);
+ assert.equal((await r.action('tableLightSet',{x:5,y:5,radius:4,color:'#ffb347',animation:'disco'})).status,400);
+});

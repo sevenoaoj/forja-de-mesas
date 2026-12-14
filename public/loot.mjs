@@ -1,8 +1,48 @@
-import {itemDetails,itemIdentity,itemAccent,itemTheme} from './inventory.mjs';
+import {itemDetails,itemIdentity,itemAccent,itemTheme,itemPortrait} from './inventory.mjs';
 export function lootPlacement(row,ui,itemId=''){
- const {esc,input,submit}=ui,items=(row.state.inventory||[]).filter(item=>!item.characterId),grid=row.state.table?.grid||{columns:16,rows:10};
- if(!items.length)return '<p>Prepare primeiro um item no catálogo do Inventário.</p>'+ui.button('Preparar item','itemEdit','primary');
- return input('sceneId','',row.state.sceneId||'','hidden')+'<label>Item do catálogo<select name="itemId">'+items.map(item=>'<option value="'+esc(item.id)+'" data-version="'+esc(item.version)+'" '+(item.id===itemId?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></label>'+input('name','Nome no mapa (opcional)','','text','maxlength="80" placeholder="Usar nome do item"')+'<div class="form-grid">'+input('quantity','Quantidade',1,'number','min="1" max="999999" step="1" required')+input('x','Coluna',Math.floor(grid.columns/2),'number','min="0" max="'+(grid.columns-1)+'" step="any" required')+input('y','Linha',Math.floor(grid.rows/2),'number','min="0" max="'+(grid.rows-1)+'" step="any" required')+'</div><label class="check"><input type="checkbox" name="revealed"> Revelar para os jogadores agora</label><p class="muted">Cria uma cópia independente do item na cena. Arraste o token para posicionar e revele quando desejar. O jogador precisa aproximar seu personagem para coletar.</p>'+submit('Colocar item na mesa');
+ const {esc,input,submit,button}=ui,items=(row.state.inventory||[]).filter(item=>!item.characterId),grid=row.state.table?.grid||{columns:16,rows:10};
+ if(!items.length)return '<p>Prepare primeiro um item no catálogo do Inventário.</p>'+button('Forjar item','itemEdit','primary');
+ const selected=items.find(i=>i.id===itemId)||items[0];
+ const previewCard=renderLootPreviewCard(selected,ui);
+ return input('sceneId','',row.state.sceneId||'','hidden')+
+  '<div class="studio-layout">'+
+   '<div class="studio-fields">'+
+    '<label>Filtrar catálogo<input type="search" data-loot-search placeholder="Buscar item por nome ou raridade..." autocomplete="off"></label>'+
+    '<label>Item do catálogo<select name="itemId" data-loot-select>'+items.map(item=>'<option value="'+esc(item.id)+'" data-version="'+esc(item.version)+'" '+(item.id===selected.id?'selected':'')+'>'+esc(item.name)+(item.rarity?' · '+esc(item.rarity):'')+'</option>').join('')+'</select></label>'+
+    '<div class="form-grid">'+
+     input('name','Nome no mapa (opcional)','','text','maxlength="80" placeholder="Usar nome do item"')+
+     input('quantity','Quantidade',1,'number','min="1" max="999999" step="1" required')+
+    '</div>'+
+    '<label class="check"><input type="checkbox" name="revealed"> Revelar para os jogadores imediatamente</label>'+
+    '<details class="studio-advanced"><summary>Coordenadas iniciais no mapa (opcional)</summary><div class="studio-advanced-body"><div class="form-grid">'+
+     input('x','Coluna',Math.floor(grid.columns/2),'number','min="0" max="'+(grid.columns-1)+'" step="any" required')+
+     input('y','Linha',Math.floor(grid.rows/2),'number','min="0" max="'+(grid.rows-1)+'" step="any" required')+
+    '</div><p class="muted">Você pode arrastar o item diretamente no mapa depois de colocá-lo.</p></div></details>'+
+   '</div>'+
+   '<aside class="studio-preview" data-loot-studio-preview>'+
+    '<span class="studio-label">Prévia na cena</span>'+
+    '<div data-loot-preview-body>'+previewCard+'</div>'+
+    '<div class="studio-preview-actions">'+button('+ Forjar novo item','itemEdit','small ghost')+'</div>'+
+   '</aside>'+
+  '</div>'+
+  '<div class="studio-footer"><p class="muted">Cria uma cópia independente na cena. O jogador precisa aproximar seu personagem para coletar.</p>'+submit('Colocar item na mesa')+'</div>';
+}
+export function renderLootPreviewCard(item,ui,{nameOverride='',quantity=1,revealed=false}={}){
+ if(!item)return '<p class="muted">Selecione um item do catálogo.</p>';
+ const {esc}=ui,label=(nameOverride||'').trim()||item.name;
+ return '<div class="vtt-mini-map-stage loot-stage-preview" style="'+itemTheme(item)+'">'+
+   '<div class="loot-map-pin'+(revealed?' is-revealed':'')+'">'+itemPortrait(item,esc)+'<span>'+esc(label)+'</span></div>'+
+   '<small class="vtt-mini-badge">'+(revealed?'Visível no chão':'Oculto até revelar')+' · ×'+esc(quantity)+'</small>'+
+  '</div>'+
+  '<div class="forge-card-mock" style="'+itemTheme(item)+'"><p class="item-category">'+esc(item.rarity||'Item do catálogo')+'</p><h3 class="item-name">'+esc(label)+'</h3><p class="muted">'+esc(item.description||'Sem descrição.')+'</p></div>';
+}
+export function updateLootPlacementPreview(form,row,ui){
+ const body=form?.querySelector?.('[data-loot-preview-body]');
+ if(!body)return false;
+ const id=form.elements?.itemId?.value;
+ const item=(row.state.inventory||[]).find(i=>!i.characterId&&i.id===id);
+ body.innerHTML=renderLootPreviewCard(item,ui,{nameOverride:form.elements?.name?.value,quantity:Number(form.elements?.quantity?.value)||1,revealed:Boolean(form.elements?.revealed?.checked)});
+ return true;
 }
 export function lootPreview(token,row,ui){
  const {esc,input,select,submit}=ui,item=token.loot.item;

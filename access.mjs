@@ -47,9 +47,9 @@ export function authorizeAction(state,access,action,data) {
   }
 }
 
-function fullCharacter(state,character) {
-  const {ownerId,presentation,...data}=character;
-  return {...data,...(character.injury?{basePortrait:character.portrait||null}:{}),portrait:injuredPortrait(state,character)||character.portrait,characterType:characterType(character),access:'full',claimed:Boolean(ownerId)};
+function fullCharacter(state,character,master=false) {
+  const {ownerId,presentation,npcNotes,...data}=character;
+  return {...data,...(master&&npcNotes?{npcNotes}:{}),...(character.injury?{basePortrait:character.portrait||null}:{}),portrait:injuredPortrait(state,character)||character.portrait,characterType:characterType(character),access:'full',claimed:Boolean(ownerId)};
 }
 
 const rollActor=name=>String(name||'').trim().toLocaleLowerCase('pt-BR');
@@ -103,7 +103,7 @@ export function publicState(state,access) {
   const own=ownedCharacter(state,access);
   const shared={...base,messages:messageView(state,access,own),checkRequests:checkRequestView(state,access),cinematic:cinematicView(state,access),tokens:(base.tokens||[]).filter(t=>access.master||!t.hidden).map(t=>publicItemToken(t,access.master)),...(base.table?{table:{...base.table,...(!access.master&&base.table.exploration?{exploration:[]}:{}),lootEvents:(base.table.lootEvents||[]).filter(e=>access.master||e.public!==false)}}:{}),inventory:inventoryView(state,access),narrations:narrationView(state,access),journal:journalView(state,access),sheetTemplates:sheetTemplatesView(state,access)};
   shared.sessionLog=sessionLogView(state,access.master,own,shared.journal,shared.inventory);
-  if (access.master) return {...shared,cinematicCues:cinematicCues||[],cinematicLibrary:cinematicLibrary||[],narrationDrafts:narrationDrafts||[],parties:campaignParties(state),gmResources:gmResources||{},...(sheetStarter?{sheetStarter}:{}),characters:state.characters.map(c=>fullCharacter(state,c)),notes,initiative,gmScreen};
+  if (access.master) return {...shared,cinematicCues:cinematicCues||[],cinematicLibrary:cinematicLibrary||[],narrationDrafts:narrationDrafts||[],parties:campaignParties(state),gmResources:gmResources||{},...(sheetStarter?{sheetStarter}:{}),characters:state.characters.map(c=>fullCharacter(state,c,true)),notes,initiative,gmScreen};
   return {
     ...shared,...(own?.party&&campaignParties(state).find(g=>g.id===own.party)?.emblem?{partyEmblem:campaignParties(state).find(g=>g.id===own.party).emblem}:{}),sharing:sharingView(state,own),
     investigationReceipts:own?(investigationReceipts||[]).filter(r=>r.characterId===own.id&&r.memberId===access.memberId).map(({id,location,from,items})=>({

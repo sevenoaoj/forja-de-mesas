@@ -38,7 +38,7 @@ function emblemData(value){
  if(typeof value!=='string'||value.length>28000||!/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/.test(value))fail(400,'Emblema PNG inválido.');
  return value;
 }
-const privateActions = new Set(['assistDecide','checkPhysical','regionTravelDecision','mediaCheckStart','campaignSheetTheme','checkCreate','checkClose','cinematicSave','cinematicForget','cinematicStart','cinematicStop','cinematicDelete','partySave','partyDelete','characterParty','gmResourceChange','bodyStressConfig','settings','schema','notes','initiative','tokenAdd','tokenDelete','tableSceneLife','bookDelete','track','soundPlay','soundDelete','characterType','characterVisibility','characterRelease','sheetMasteryRefresh',...musicActions,...soundboardActions,...gmScreenActions]);
+const privateActions = new Set(['assistDecide','checkPhysical','regionTravelDecision','mediaCheckStart','campaignSheetTheme','checkCreate','checkClose','cinematicSave','cinematicForget','cinematicStart','cinematicStop','cinematicDelete','partySave','partyDelete','characterParty','gmResourceChange','bodyStressConfig','settings','schema','notes','initiative','tokenAdd','tokenDelete','tableSceneLife','bookDelete','track','soundPlay','soundDelete','characterType','characterDuplicate','characterVisibility','characterRelease','sheetMasteryRefresh',...musicActions,...soundboardActions,...gmScreenActions]);
 const updateList = (list, entry) => list.some(item => item.id === entry.id)
   ? list.map(item => item.id === entry.id ? entry : item) : [...list, entry];
 const validTypes = new Set(['text','number','counter','long','check']);
@@ -660,6 +660,23 @@ function mutate(state, action, data, access) {
       delete findCharacter(state,data.id).ownerId;
       break;
     }
+    case 'characterDuplicate': {
+      if (!master) fail(403,'Ação reservada ao mestre.');
+      if (state.characters.length >= 100) fail(409,'Limite de fichas atingido.');
+      const source=findCharacter(state,data.id);
+      const baseName=String(source.name||'NPC').replace(/\s+\d+$/,'').trim()||'NPC';
+      let n=2,nextName=baseName+' '+n;
+      const used=new Set(state.characters.map(c=>String(c.name||'').toLocaleLowerCase('pt-BR')));
+      while(used.has(nextName.toLocaleLowerCase('pt-BR'))){n++;nextName=baseName+' '+n;}
+      const copy=structuredClone(source);
+      delete copy.ownerId;
+      delete copy.presentation;
+      copy.id=uid();
+      copy.name=nextName.slice(0,80);
+      copy.characterType=characterType(source);
+      state.characters=[...state.characters,copy];
+      break;
+    }
     case 'character': {
       const old = data.id ? findCharacter(state,data.id) : null;
       if (!old && state.characters.length >= 100) fail(409,'Limite de fichas atingido.');
@@ -678,7 +695,22 @@ function mutate(state, action, data, access) {
         delete s.resourceColors;delete s.bodyStressEnabled;
         return {...s,...(resourceStyles?{resourceStyles}:{}),...(bodyStress?{bodyStress}:{})};
       })():null;
-      const base=old||template||dnd||(preset?{layout:preset.fields,preset:preset.id,rollButtons:preset.rollButtons,masteries:preset.masteries}:starterBase);
+      const quickNpc=!old&&master&&data.quickNpc&&typeof data.quickNpc==='object'?(()=>{
+        const hp=Math.max(1,Math.min(9999,Math.round(Number(data.quickNpc.hp)||12)));
+        const defense=str(data.quickNpc.defense,12);
+        const layout=[
+          {id:'npc-hp',label:'Vida',type:'counter',group:'Combate',initial:hp+'/'+hp},
+          ...(defense?[{id:'npc-def',label:'Defesa',type:'number',group:'Combate',initial:defense}]:[]),
+          {id:'npc-notes',label:'Anotações',type:'text',group:'Detalhes',initial:''}
+        ];
+        const rolls=(Array.isArray(data.quickNpc.rolls)?data.quickNpc.rolls:[]).slice(0,4).map(r=>{
+          const rName=str(r?.name,60),rFormula=str(r?.formula,rollFormulaLimit);
+          if(!rName||!rFormula)return null;
+          return {id:uid(),name:rName,formula:rFormula};
+        }).filter(Boolean);
+        return {layout,values:{'npc-hp':hp+'/'+hp,...(defense?{'npc-def':defense}:{})},...(rolls.length?{rollButtons:rolls}:{})};
+      })():null;
+      const base=old||quickNpc||template||dnd||(preset?{layout:preset.fields,preset:preset.id,rollButtons:preset.rollButtons,masteries:preset.masteries}:starterBase);
       const values = Object.fromEntries(sheetFields(state,base).map(field => [
         field.id, str(data.values?.[field.id] ?? base?.values?.[field.id] ?? field.initial, 4000)
       ]));
@@ -692,11 +724,19 @@ function mutate(state, action, data, access) {
       }
       if (!master&&data.hidden!==undefined) fail(403,'Somente o mestre pode alterar a visibilidade.');
       if (data.hidden!==undefined&&typeof data.hidden!=='boolean') fail(400,'Visibilidade inválida.');
+      if (!master&&data.npcNotes!==undefined) fail(403,'Somente o mestre pode editar notas de interpretação.');
       if(data.characterType!==undefined&&!['player','npc'].includes(data.characterType))fail(400,'Tipo de ficha inválido.');
       if(!master&&data.characterType!==undefined)fail(403,'Somente o mestre pode definir o tipo da ficha.');
       const type=master?data.characterType??characterType(old):'player';
+      let npcNotes=old?.npcNotes;
+      if(master&&data.npcNotes!==undefined){
+        const raw=data.npcNotes&&typeof data.npcNotes==='object'?data.npcNotes:{};
+        const clean={voice:str(raw.voice,160),goal:str(raw.goal,240),secret:str(raw.secret,400)};
+        npcNotes=clean.voice||clean.goal||clean.secret?clean:undefined;
+      }
       const character={...base,characterType:type,id:old?.id||uid(),name,concept:str(data.concept,80),color:color(data.color),values,
-        hidden:master?(data.hidden??old?.hidden??false):false};
+        hidden:master?(data.hidden??old?.hidden??false):false,...(npcNotes?{npcNotes}:{})};
+      if(!npcNotes)delete character.npcNotes;
       if(old?.dnd&&Number(values['dd-level'])!==Number(old.values?.['dd-level']||1))syncDndSpellSlots(character,Number(values['dd-level']));
       if(old?.appearance?.options&&old.color!==character.color&&old.appearance.options.accent===characterColorHex(old.color)){character.appearance={...old.appearance,version:(old.appearance.version||0)+1,options:{...old.appearance.options,accent:characterColorHex(character.color)}};}
       delete character.presentation;
@@ -916,18 +956,32 @@ function randomDie(faces) {
 }
 
 function exploreDuringMove(state,character,params){
-  if(!character||!state.table?.exploration?.length||params.get('exploreScene')!==activeSceneId(state))return;
+  if(!character||params.get('exploreScene')!==activeSceneId(state))return;
+  const table=normalizeTable(state);
+  const restricted=table.darkness.enabled&&table.darkness.mode==='teams'||table.fog.enabled&&table.fog.mode==='war';
+  const hasExploration=Boolean(state.table?.exploration?.length);
+  if(!hasExploration&&!restricted)return;
   const token=state.tokens.find(t=>t.id===params.get('moving')&&!t.hidden&&!t.locked&&tokenCharacterId(state,t)===character.id);
   if(!token)return;
   const values=['x','y','rotation'].map(key=>params.get(key));
   if(values.some(value=>!value?.trim()||!Number.isFinite(Number(value))))return;
-  const [x,y,rotation]=values.map(Number),table=normalizeTable(state),size=Number(token.size)||1;
+  const [x,y,rotation]=values.map(Number),size=Number(token.size)||1;
   if(x<0||y<0||x>table.grid.columns-size||y>table.grid.rows-size||rotation<0||rotation>=360)return;
   let path;
   if(params.has('path')){try{path=JSON.parse(params.get('path'));}catch{return;}}
   const position=resolveTokenPath(token,{x,y},table,path);
   const moving={...state,tokens:state.tokens.map(t=>t===token?{...t,...position,rotation}:t)};
-  return {points:explorationView(moving,character,false,table),ambient:ambientAt(moving,character,false)};
+  let tokens=null;
+  if(restricted){
+    const view=tableView(moving,false);
+    const sees=playerSight(moving,view.table,character.id);
+    tokens=view.tokens.map(t=>({...t,visionSource:playerVisionSource(moving,t)})).filter(sees);
+  }
+  return {
+    points:hasExploration?explorationView(moving,character,false,table):null,
+    ambient:hasExploration?ambientAt(moving,character,false):null,
+    tokens
+  };
 }
 
 function projectedTable(scoped,access,own){
@@ -1328,7 +1382,7 @@ export async function api(request,store) {
       const params=new URL(request.url).searchParams;
       const character=ownedCharacter(row.state,access);
       const moving=!master&&params.has('moving')&&exploreDuringMove(row.state,character,params);
-      if(params.get('motionOnly')==='1')return json({rev:row.rev,state:{movingPoints:moving?.points??null,ambient:moving?.ambient??null}});
+      if(params.get('motionOnly')==='1')return json({rev:row.rev,state:{movingPoints:moving?.points??null,ambient:moving?.ambient??null,...(moving?.tokens?{movingTokens:moving.tokens}:{})}});
       const rolls=rollView(row.state,master,character),version=rollVersion(rolls);
       const changed=params.get('rollVersion')!==version;
       const messages=messageView(row.state,access,character),msgVersion=messageVersion(messages);
@@ -1350,7 +1404,7 @@ export async function api(request,store) {
       delete scene.checkRequests;
       if(!messagesChanged&&!('table' in Object.fromEntries(params)))delete scene.messages;
       const stamp=checks?checkVersion(checks):null;
-      return json({id:row.id,rev:row.rev,master,characterId:ownedCharacter(row.state,access)?.id||null,needsCharacter:!master&&!ownedCharacter(row.state,access),rollVersion:version,messageVersion:msgVersion,latestMessageVersion:msgVersion,checkVersion:stamp,serverTime:Date.now(),state:{mediaCheck:mediaCheckView(row.state,access),...(checks&&params.get('checks')!==stamp?{checkRequests:checks}:{}),cinematic:cinematicView(row.state,access),...(!master?{narrations:narrationView(row.state,access)}:{}),audio:{...audioView(row.state.audio,master,{includeLibrary:false}),ambient:moving?.ambient??ambientAt(row.state,ownedCharacter(row.state,access),master)},...(moving?{movingPoints:moving.points}:{}),...(changed?{rolls}:{}),...(messagesChanged?{messages}:{}),...scene}});
+      return json({id:row.id,rev:row.rev,master,characterId:ownedCharacter(row.state,access)?.id||null,needsCharacter:!master&&!ownedCharacter(row.state,access),rollVersion:version,messageVersion:msgVersion,latestMessageVersion:msgVersion,checkVersion:stamp,serverTime:Date.now(),state:{mediaCheck:mediaCheckView(row.state,access),...(checks&&params.get('checks')!==stamp?{checkRequests:checks}:{}),cinematic:cinematicView(row.state,access),...(!master?{narrations:narrationView(row.state,access)}:{}),audio:{...audioView(row.state.audio,master,{includeLibrary:false}),ambient:moving?.ambient??ambientAt(row.state,ownedCharacter(row.state,access),master)},...(moving?.points?{movingPoints:moving.points}:{}),...(moving?.tokens?{movingTokens:moving.tokens}:{}),...(changed?{rolls}:{}),...(messagesChanged?{messages}:{}),...scene}});
     }
     if (method === 'GET' && route === 'asset') {
       const viewer=ownedCharacter(row.state,access);

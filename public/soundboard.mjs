@@ -57,7 +57,24 @@ export function createSoundboardDock(root,ui){
    signature=signatureNext;
    const slot=root.querySelector('[data-sound-dock-body]');
    const list=sessionSounds(audio).sort((a,b)=>Number(session.favorites.includes(b.id))-Number(session.favorites.includes(a.id)));
-   slot.innerHTML=sessionSelector(audio,ui)+'<label>Buscar efeito<input data-sound-dock-search type="search" value="'+ui.esc(query)+'" autocomplete="off" placeholder="Nome do som"></label><div class="sound-dock-grid">'+cards(audio,list,ui,{compact:true})+'</div>'+(!list.length?'<p class="muted">Prepare esta sessão na aba Áudio.</p>':'')+'<p class="muted">Pré-escuta é local. O botão grande toca para a mesa.</p>'+ui.button('Parar todos os efeitos','soundboardStop','small danger')+ui.button('Preparar soundboard','soundboardOpen','small');
+   const activeLoops=new Set((sb.loops||[]).map(c=>c.sound));
+   const pads=list.map(sound=>{
+    const looping=activeLoops.has(sound.id),fav=session.favorites.includes(sound.id);
+    const searchKey=norm(sound.name+' '+(sound.category||'')+' '+(sound.originalName||''));
+    return '<article class="sound-deck-pad'+(looping?' is-looping':'')+(!sound.synthetic?' is-loop-type':'')+'" data-soundcard data-sound-search="'+ui.esc(searchKey)+'">'+
+     '<button type="button" class="sound-deck-trigger" data-act="'+(looping?'soundLoop':'soundPlay')+'" data-id="'+ui.esc(sound.id)+'">'+
+      '<span class="sound-deck-icon" aria-hidden="true">'+(looping?'⏹':ui.esc(sound.icon||'▶'))+'</span>'+
+      '<span class="sound-deck-meta"><strong>'+(fav?'★ ':'')+ui.esc(sound.name)+'</strong><small>'+(looping?'Em repetição':ui.esc(sound.category||'Efeito'))+'</small></span>'+
+     '</button>'+
+     '<div class="sound-deck-tools">'+
+      (!sound.synthetic?'<button type="button" class="sound-deck-preview'+(looping?' is-active':'')+'" data-act="soundLoop" data-id="'+ui.esc(sound.id)+'" title="'+(looping?'Parar loop':'Tocar em loop')+'" aria-label="'+(looping?'Parar loop ':'Repetir ')+ui.esc(sound.name)+'">∞</button>':'')+
+      '<button type="button" class="sound-deck-preview" data-act="soundPreview" data-id="'+ui.esc(sound.id)+'" title="Pré-escuta local (só você)" aria-label="Pré-escutar '+ui.esc(sound.name)+'">🎧</button>'+
+     '</div>'+
+    '</article>';
+   }).join('');
+   slot.innerHTML='<div class="sound-dock-top">'+sessionSelector(audio,ui)+'<input data-sound-dock-search type="search" value="'+ui.esc(query)+'" autocomplete="off" placeholder="Buscar efeito..." aria-label="Buscar efeito"></div>'+
+    (list.length?'<div class="sound-dock-grid">'+pads+'</div>':'<p class="muted">Prepare os efeitos desta sessão na aba Áudio.</p>')+
+    '<div class="sound-dock-footer">'+(activeLoops.size?ui.button('Parar efeitos ('+activeLoops.size+')','soundboardStop','small danger'):ui.button('Parar efeitos','soundboardStop','small ghost'))+ui.button('Preparar ↗','soundboardOpen','small ghost')+'</div>';
   }
   for(const card of root.querySelectorAll('[data-soundcard]'))card.hidden=!card.dataset.soundSearch.includes(norm(query));
  }

@@ -1,6 +1,7 @@
 import {characterColorHex} from '../model.mjs';
 import {blocksSight,recordExploration,exploredRowsPath,explorationRows,visionSector,sectorPath,visionSources,tokenInVision,normalizeRotation} from '../vision-model.mjs';
-export {visionSources,tokenInVision,normalizeRotation};
+import {canUseLightingCanvas,renderLightingCanvas,hasAnimatedLights} from './table-lighting.mjs';
+export {visionSources,tokenInVision,normalizeRotation,hasAnimatedLights};
 const localPath=source=>sectorPath({...source,x:0,y:0,rotation:0});
 const placement=source=>'translate('+source.x+' '+source.y+')';
 const turn=source=>'rotate('+source.rotation+')';
@@ -20,13 +21,25 @@ function shadowPath(source,walls,grid){
  }
  return paths.join(' ');
 }
-function wallMask(id,token,table){
+const SOFTNESS_PROFILES={
+ sharp:{wallBlur:0,sightBlur:0,memBlur:.14,memErode:0,coneStop:.88,baseStop:.9},
+ soft:{wallBlur:.07,sightBlur:.1,memBlur:.32,memErode:.1,coneStop:.72,baseStop:.66},
+ ethereal:{wallBlur:.14,sightBlur:.2,memBlur:.52,memErode:.18,coneStop:.58,baseStop:.52}
+};
+const MEMORY_CONTRAST={
+ light:{base:62,scale:48},
+ medium:{base:90,scale:63},
+ dark:{base:126,scale:64}
+};
+function wallMask(id,token,table,blur=0){
  const s=visionSector(token,table.grid),{columns,rows}=table.grid;
- return '<mask id="'+id+'" maskUnits="userSpaceOnUse" x="0" y="0" width="'+columns+'" height="'+rows+'"><rect width="'+columns+'" height="'+rows+'" fill="white"/><path data-wall-shadow="" data-origin="'+s.x+','+s.y+'" fill="black" d="'+shadowPath(s,table.walls,table.grid)+'"/></mask>';
+ const filter=blur>0?' filter="url(#'+id+'-penumbra)"':'';
+ const penumbra=blur>0?'<filter id="'+id+'-penumbra" filterUnits="userSpaceOnUse" x="0" y="0" width="'+columns+'" height="'+rows+'"><feMorphology operator="dilate" radius="'+(blur*.45).toFixed(4)+'"/><feGaussianBlur stdDeviation="'+blur.toFixed(4)+'"/></filter>':'';
+ return penumbra+'<mask id="'+id+'" maskUnits="userSpaceOnUse" x="0" y="0" width="'+columns+'" height="'+rows+'"><rect width="'+columns+'" height="'+rows+'" fill="white"/><path data-wall-shadow="" data-origin="'+s.x+','+s.y+'" fill="black"'+filter+' d="'+shadowPath(s,table.walls,table.grid)+'"/></mask>';
 }
-function clipWalls(id,token,table,shape){
+function clipWalls(id,token,table,shape,blur=0){
  if(!token||!table.walls?.length)return shape;
- return '<defs>'+wallMask(id,token,table)+'</defs><g mask="url(#'+id+')">'+shape+'</g>';
+ return '<defs>'+wallMask(id,token,table,blur)+'</defs><g mask="url(#'+id+')">'+shape+'</g>';
 }
 function moveShadows(host,tokens,table){
  if(!table.walls?.length)return;
@@ -83,9 +96,11 @@ function sceneLighting(id,table,restrictLocal,restrictGlobal){
  return {defs:defs.join(''),cuts:cuts.join(''),colors:illuminated+'<g mask="url(#'+id+'-vapor)" opacity="'+strength+'">'+illuminated+'</g>'};
 }
 function selectedSource(row,tokens,selected,preview=false){if(row.master&&(!preview||row.state.table?.darkness?.mode==='group'))return null;const token=tokens.find(t=>t.id===selected);return token&&(row.master||token.characterId===row.characterId)?token:null;}
-export function renderDarkness(row,table,tokens,{selected='',preview=false}={}){
+export function renderDarkness(row,table,tokens,{selected='',preview=false,fogSoftness='soft',memoryContrast='medium'}={}){
  const war=table.fog?.enabled&&table.fog.mode==='war';
  if(!table.darkness.enabled&&!war&&!table.lights?.length)return '';
+ const profile=SOFTNESS_PROFILES[fogSoftness]||SOFTNESS_PROFILES.soft;
+ const contrast=MEMORY_CONTRAST[memoryContrast]||MEMORY_CONTRAST.medium;
  const {columns,rows}=table.grid,sources=visionSources(row,tokens,{selected,preview});
  const id='vision-'+String(row.id||'table').replace(/[^a-z0-9_-]/gi,'');
  const playerView=!row.master||preview;
@@ -97,15 +112,20 @@ export function renderDarkness(row,table,tokens,{selected='',preview=false}={}){
  if(!war&&!table.darkness.enabled&&!restrictLocal&&!restrictGlobal)return opening()+'<defs>'+light.defs+'</defs>'+light.colors+'</svg>';
  const rowsSeen=war?rememberedRows(row,table,sources):[];
  const path=exploredRowsPath(rowsSeen,table.grid);
- const atmosphere=war?`<radialGradient id="${id}-mist" cx=".32" cy=".24" r=".93"><stop stop-color="#343245"/><stop offset=".55" stop-color="#202434"/><stop offset="1" stop-color="#101522"/></radialGradient>
- <filter id="${id}-grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".58" numOctaves="2" seed="4"/></filter>
- <filter id="${id}-edge" filterUnits="userSpaceOnUse" x="0" y="0" width="${columns}" height="${rows}"><feGaussianBlur stdDeviation=".16"/></filter>
+ const erode=profile.memErode>0?`<feMorphology operator="erode" radius="${profile.memErode}"/>`:'';
+ const atmosphere=war?`<radialGradient id="${id}-mist" cx=".32" cy=".24" r=".95"><stop stop-color="#2e2d42"/><stop offset=".52" stop-color="#1c2030"/><stop offset="1" stop-color="#0d111d"/></radialGradient>
+ <filter id="${id}-edge" filterUnits="userSpaceOnUse" x="0" y="0" width="${columns}" height="${rows}">${erode}<feGaussianBlur stdDeviation="${profile.memBlur}"/></filter>
  <clipPath id="${id}-explored"><path data-memory-clip="" d="${path}"/></clipPath>`:'';
- const memoryShade=Math.round(90+63*(table.darkness.enabled?(table.darkness.level??100)/100:1));
+ const sightFilter=profile.sightBlur>0?`<filter id="${id}-sight-soft" filterUnits="userSpaceOnUse" x="-2" y="-2" width="${columns+4}" height="${rows+4}"><feGaussianBlur stdDeviation="${profile.sightBlur}"/></filter>`:'';
+ const memoryShade=Math.round(contrast.base+contrast.scale*(table.darkness.enabled?(table.darkness.level??100)/100:1));
  const memory=war?`<g clip-path="url(#${id}-explored)"><g filter="url(#${id}-edge)"><path data-memory-fill="" d="${path}" fill="rgb(${memoryShade},${memoryShade},${memoryShade})"/></g></g>`:'';
 
- const cuts=sources.map((token,i)=>{const s=visionSector(token,table.grid);return '<radialGradient id="'+id+'-'+i+'" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="'+Math.max(.001,s.radius)+'"><stop offset="0" stop-color="black"/><stop offset=".88" stop-color="black"/><stop offset="1" stop-color="black" stop-opacity="0"/></radialGradient>';}).join('');
- const holes=sources.map((token,i)=>{const s=visionSector(token,table.grid);return clipWalls(id+'-wall-'+i,token,table,'<g data-vision-source="'+i+'" transform="'+placement(s)+'" stroke="none" stroke-width="0"><path data-vision-cone="" transform="'+turn(s)+'" d="'+localPath(s)+'" fill="url(#'+id+'-'+i+')" stroke="none"/><circle cx="0" cy="0" r="'+s.base+'" fill="black" stroke="none"/></g>');}).join('');
+ const cuts=sources.map((token,i)=>{
+  const s=visionSector(token,table.grid);
+  return '<radialGradient id="'+id+'-'+i+'" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="'+Math.max(.001,s.radius)+'"><stop offset="0" stop-color="black"/><stop offset="'+profile.coneStop+'" stop-color="black"/><stop offset="1" stop-color="black" stop-opacity="0"/></radialGradient>'+
+   '<radialGradient id="'+id+'-base-'+i+'" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="'+Math.max(.001,s.base)+'"><stop offset="0" stop-color="black"/><stop offset="'+profile.baseStop+'" stop-color="black"/><stop offset="1" stop-color="black" stop-opacity="0"/></radialGradient>';
+ }).join('');
+ const holes=sources.map((token,i)=>{const s=visionSector(token,table.grid);return clipWalls(id+'-wall-'+i,token,table,'<g data-vision-source="'+i+'" transform="'+placement(s)+'" stroke="none" stroke-width="0"><path data-vision-cone="" transform="'+turn(s)+'" d="'+localPath(s)+'" fill="url(#'+id+'-'+i+')" stroke="none"/><circle cx="0" cy="0" r="'+s.base+'" fill="url(#'+id+'-base-'+i+')" stroke="none"/></g>',profile.wallBlur);}).join('');
  const chosen=selectedSource(row,tokens,selected,preview),s=chosen?visionSector(chosen,table.grid):null;
  // Share the live, wall-clipped sight geometry between the fog cutout and the light tint.
  const useSight=war||restrictLocal||restrictGlobal;
@@ -113,9 +133,10 @@ export function renderDarkness(row,table,tokens,{selected='',preview=false}={}){
  // Global lights ignore sight distance and facing, but use each observer's wall shadows.
  const globalMask=restrictGlobal?'<mask id="'+id+'-unobstructed" maskUnits="userSpaceOnUse" '+bounds+'>'+sources.map((_,i)=>'<rect '+bounds+' fill="white" mask="url(#'+id+'-wall-'+i+')"/>').join('')+'</mask>':'';
  if(!war&&!table.darkness.enabled)return opening()+'<defs>'+light.defs+cuts+sight+globalMask+'</defs>'+light.colors+'</svg>';
- const sightCut=useSight?'<use href="#'+id+'-sight"/>':holes;
+ const rawSightCut=useSight?'<use href="#'+id+'-sight"/>':holes;
+ const sightCut=profile.sightBlur>0?'<g filter="url(#'+id+'-sight-soft)">'+rawSightCut+'</g>':rawSightCut;
  const tint=war?'<g mask="url(#'+id+'-lit)">'+light.colors+'</g>':light.colors;
- return '<svg class="vtt-darkness" viewBox="0 0 '+columns+' '+rows+'" preserveAspectRatio="none" stroke="none" stroke-width="0" aria-hidden="true"><defs>'+atmosphere+light.defs+cuts+sight+globalMask+'<mask id="'+id+'" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x="0" y="0" width="'+columns+'" height="'+rows+'" style="mask-type:luminance" stroke="none" stroke-width="0"><rect width="'+columns+'" height="'+rows+'" fill="white" stroke="none"/>'+memory+(war?'':light.cuts)+sightCut+(war?'<g data-memory-reveals="" clip-path="url(#'+id+'-explored)" filter="url(#'+id+'-edge)"></g>':'')+'</mask></defs><g class="vtt-darkness-cover" stroke="none"><rect width="'+columns+'" height="'+rows+'" fill="'+(war?'url(#'+id+'-mist)':'#090b14')+'" fill-opacity="'+(war?1:(table.darkness.level??100)/100)+'" stroke="none" mask="url(#'+id+')"/>'+(war?'<g mask="url(#'+id+')"><rect width="'+columns+'" height="'+rows+'" filter="url(#'+id+'-grain)" opacity=".055"/></g>':'')+'</g>'+tint+(s?clipWalls(id+'-outline-wall',chosen,table,'<g data-vision-outline="" transform="'+placement(s)+' '+turn(s)+'"><path class="vtt-vision-outline" d="'+localPath(s)+'" fill="none" stroke="#c5b5ff" stroke-width="1" vector-effect="non-scaling-stroke"/></g>'):'')+'</svg>';
+ return '<svg class="vtt-darkness" viewBox="0 0 '+columns+' '+rows+'" preserveAspectRatio="none" stroke="none" stroke-width="0" aria-hidden="true"><defs>'+atmosphere+sightFilter+light.defs+cuts+sight+globalMask+'<mask id="'+id+'" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x="0" y="0" width="'+columns+'" height="'+rows+'" style="mask-type:luminance" stroke="none" stroke-width="0"><rect width="'+columns+'" height="'+rows+'" fill="white" stroke="none"/>'+memory+(war?'':light.cuts)+sightCut+(war?'<g data-memory-reveals="" clip-path="url(#'+id+'-explored)" filter="url(#'+id+'-edge)"></g>':'')+'</mask></defs><g class="vtt-darkness-cover" stroke="none"><rect width="'+columns+'" height="'+rows+'" fill="'+(war?'url(#'+id+'-mist)':'#090b14')+'" fill-opacity="'+(war?1:(table.darkness.level??100)/100)+'" stroke="none" mask="url(#'+id+')"/></g>'+tint+(s?clipWalls(id+'-outline-wall',chosen,table,'<g data-vision-outline="" transform="'+placement(s)+' '+turn(s)+'"><path class="vtt-vision-outline" d="'+localPath(s)+'" fill="none" stroke="#c5b5ff" stroke-width="1" vector-effect="non-scaling-stroke"/></g>'):'')+'</svg>';
 }
 function rememberedRows(row,table,sources){
  const ids=row.master?sources.map(token=>token.characterId):Object.keys(table.fog.memory||{});
@@ -134,7 +155,7 @@ function syncMemory(host,row,table,sources,state,drags){
   if(!dragId||!token.characterId||!token.visionSource)continue;
   let trail=trails.get(token.id);
   if(!trail){trail={dragId,fog:{}};trails.set(token.id,trail);}
-  if(trail.last&&Math.hypot(token.x-trail.last.x,token.y-trail.last.y)<.25&&token.rotation===trail.last.rotation)continue;
+  if(trail.last&&Math.hypot(token.x-trail.last.x,token.y-trail.last.y)<.12&&Math.abs(token.rotation-trail.last.rotation)<2)continue;
   trail.last={x:token.x,y:token.y,rotation:token.rotation};
   recordExploration(trail.fog,token,table.grid,table.walls||[]);
   changed=true;
@@ -161,7 +182,7 @@ function syncMemory(host,row,table,sources,state,drags){
  veil.setAttribute('d',gained);
  veil.setAttribute('fill','#fff');
  layer.append(veil);
- const fade=veil.animate([{opacity:.48},{opacity:0}],{duration:620,easing:'ease-out',fill:'forwards'});
+ const fade=veil.animate([{opacity:.72},{opacity:0}],{duration:360,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'forwards'});
  fade.finished.then(()=>veil.remove(),()=>veil.remove());
 }
 
@@ -170,7 +191,11 @@ const states=new WeakMap();
 export function updateDarkness(host,row,table,tokens,options={}){
  if(!host)return;
  const sources=visionSources(row,tokens,options),chosen=selectedSource(row,tokens,options.selected,options.preview);
- const signature=JSON.stringify([row.id,row.master,Boolean(options.preview),table.fog?.enabled&&table.fog.mode,row.state.sceneId,row.characterId,table.darkness.level,table.darkness.enabled,table.atmosphere?.weather==='mist'?table.atmosphere.level:null,table.grid.columns,table.grid.rows,table.grid.size,sources.map(t=>[t.id,t.characterId,t.size,t.vision]),chosen&&[chosen.id,chosen.size,chosen.vision]]);
+ if(canUseLightingCanvas(host)){
+  renderLightingCanvas(host,row,table,tokens,sources,options);
+  return;
+ }
+ const signature=JSON.stringify([row.id,row.master,Boolean(options.preview),table.fog?.enabled&&table.fog.mode,options.fogSoftness||'soft',options.memoryContrast||'medium',row.state.sceneId,row.characterId,table.darkness.level,table.darkness.enabled,table.atmosphere?.weather==='mist'?table.atmosphere.level:null,table.grid.columns,table.grid.rows,table.grid.size,sources.map(t=>[t.id,t.characterId,t.size,t.vision]),chosen&&[chosen.id,chosen.size,chosen.vision]]);
  const state=states.get(host),nodes=[...(host.querySelectorAll?.('[data-vision-source]')||[])];
  if(!state||state.lights!==geometrySignature(table.lights)||state.walls!==geometrySignature(table.walls)||state.signature!==signature||table.darkness.enabled&&nodes.length!==sources.length){host.innerHTML=renderDarkness(row,table,tokens,options);states.set(host,{signature,memory:table.fog?.memory,rows:table.fog?.mode==='war'?rememberedRows(row,table,sources):null,lights:geometrySignature(table.lights),walls:geometrySignature(table.walls)});return;}
  syncMemory(host,row,table,sources,state,options.drags);
