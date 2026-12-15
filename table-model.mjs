@@ -678,13 +678,19 @@ function changeToken(state,table,action,data,master) {
       const cooldown=data.mode==='pass'?(data.cooldown!==undefined&&data.cooldown!==''?requireRange(data.cooldown,2,300,'Intervalo fora da cena'):15):undefined;
       const activity=data.activity!==undefined?clean(data.activity,32):'';
       const varyAppearance=data.mode==='pass'&&data.varyAppearance===true;
-      const count=data.mode==='idle'?1:(data.count!==undefined&&data.count!==''?requireRange(data.count,1,6,'Quantidade de figurantes',true):1);
+      const count=data.mode==='idle'?1:(data.count!==undefined&&data.count!==''?requireRange(data.count,1,24,'Quantidade de figurantes',true):1);
       if(count>1&&state.tokens.length+count-1>100)fail(409,'Limite de 100 tokens na cena atingido.');
       const baseSeed=Number.isInteger(data.seed)&&data.seed>=0&&data.seed<=999999?data.seed:Math.floor(Math.random()*900000)+1;
       const speed=data.mode==='idle'?0.5:requireRange(data.speed,.25,4,'Velocidade');
       let points,bounds,area;
       if(data.mode==='idle'){
-        points=[{x:token.x,y:token.y}];
+        if(Array.isArray(data.points)&&data.points.length>=1){
+          const p=data.points[0];
+          points=[{x:requireRange(p?.x,0,table.grid.columns-token.size,'Posição X'),y:requireRange(p?.y,0,table.grid.rows-token.size,'Posição Y')}];
+          token.x=points[0].x;token.y=points[0].y;
+        }else{
+          points=[{x:token.x,y:token.y}];
+        }
       }else if(data.mode==='wander'){
         if(Array.isArray(data.area)&&data.area.length>=3){
           if(data.area.length>64)fail(400,'Área desenhada com muitos pontos.');
@@ -700,13 +706,15 @@ function changeToken(state,table,action,data,master) {
           bounds={x:bx,y:by,width:Math.min(bw,table.grid.columns-bx),height:Math.min(bh,table.grid.rows-by)};
           if(bounds.width<token.size+0.4&&bounds.height<token.size+0.4)fail(400,'Amplie a área de vagueio para permitir movimento.');
         }
-        points=generateWanderPoints(bounds,token.size,table,baseSeed,{x:token.x,y:token.y},10,area);
+        const insideOrigin=token.x>=bounds.x&&token.x<=bounds.x+bounds.width-token.size&&token.y>=bounds.y&&token.y<=bounds.y+bounds.height-token.size?{x:token.x,y:token.y}:null;
+        points=generateWanderPoints(bounds,token.size,table,baseSeed,insideOrigin,10,area);
         if(points.length<2)fail(400,'A área desenhada é estreita demais ou bloqueada por paredes. Desenhe um espaço um pouco mais amplo.');
         token.x=points[0].x;token.y=points[0].y;
       }else{
         if(!Array.isArray(data.points)||data.points.length<2||data.points.length>48)fail(400,'Marque de 2 a 48 pontos e escolha o percurso.');
         points=data.points.map(p=>({x:requireRange(p?.x,0,table.grid.columns-token.size,'Posição X'),y:requireRange(p?.y,0,table.grid.rows-token.size,'Posição Y')}));
         if(!points.some(p=>p.x!==points[0].x||p.y!==points[0].y))fail(400,'Escolha dois lugares diferentes.');
+        token.x=points[0].x;token.y=points[0].y;
       }
       const baseRoute={
         points,mode:data.mode,speed,started:now,offset:0,seed:baseSeed,

@@ -4,35 +4,50 @@ import {ambientPresets} from '../table-model.mjs';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const RPG_NAMES = {
-  merchant: {
-    first: ['Bram','Gilda','Téo','Mirela','Barnabé','Soraya','Aldir','Marlena','Bento','Oriana','Gaspar','Lúcia'],
-    last: ['Pão-Quente','da Estalagem','Cobre-Fino','do Barril','da Encruzilhada','Pedra-Boa','Velho-Porto','Mão-Aberta']
-  },
-  guard: {
-    first: ['Cássio','Valéria','Rodrigo','Helena','Garrick','Tânia','Severo','Bruna','Dário','Íris','Caio','Marta'],
-    last: ['Lança-Firme','da Muralha','Ferro-Frio','Escudo-Cinza','da Vigília','do Portão','Aço-Curto','Passo-Forte']
-  },
-  ally: {
-    first: ['Lírio','Kael','Nádia','Renan','Sílvia','Corvo','Taís','Orfeu','Vesper','Elara','Breno','Yara'],
-    last: ['das Sombras','Olho-Vivo','Sussurro','do Beco','Pena-Rápida','da Guilda','Fio-de-Prata','Passo-Leve']
-  },
-  villain: {
-    first: ['Malakor','Morwen','Draven','Serafina','Vaelor','Ignácio','Carmilla','Vorath','Lucrécia','Mordecai','Nyx','Cassian'],
-    last: ['o Impiedoso','Sangue-Frio','da Coroa Quebrada','Mão-de-Cinza','da Névoa','Véu-Rubro','Sem-Rosto','do Abismo']
-  },
-  monster: {
-    first: ['Gorgul','Sombra-Lama','Presa-Cega','Rasga-Ossos','Uivo-Pálido','Fera do Poço','Espectro Cinzento','Aranha de Bruma','Cão das Cinzas','Golem Rachado','Tocaia Escura','Verme de Pedra'],
-    last: []
-  }
-};
+const WORLD_NAMES = [
+  // Lusófonos & Ibéricos
+  'Aldir','Amara','Bento','Bruna','Caio','Clarice','Dário','Elisa','Estêvão','Flávia','Gaspar','Helena','Inês','Íris','Joaquim','Lúcia','Mateus','Mirela','Nuno','Oriana','Rafael','Raquel','Renan','Rodrigo','Sílvia','Soraya','Taís','Téo','Tiago','Valéria','Yara','Alba','Diego','Lucía','Paloma','Sandro',
+  // Japoneses (romanizados)
+  'Akira','Aoi','Daichi','Emi','Haru','Haruka','Hikari','Hiro','Kaede','Kaito','Kenji','Kira','Koji','Maki','Mei','Minato','Naoki','Ren','Riku','Sakura','Sora','Takumi','Taro','Yuki','Yumi','Yuto',
+  // Nórdicos & Germânicos
+  'Alaric','Astrid','Bjorn','Bram','Dietrich','Eirik','Freya','Frida','Gunnar','Hanna','Henrik','Ingrid','Ivar','Klara','Leif','Lukas','Maren','Oskar','Runa','Sigrid','Soren','Torsten','Ulrik','Viggo',
+  // Árabes, Persas & Mediterrâneos
+  'Adil','Amina','Cyrus','Darius','Farah','Farid','Hakim','Iman','Jamil','Karim','Layla','Malik','Nadia','Nadir','Omar','Parisa','Rami','Samira','Tariq','Yasmin','Zaid','Zara',
+  // Eslavos & Leste Europeu
+  'Aleksei','Anya','Boris','Danilo','Darya','Dimitri','Ilya','Ivana','Katya','Kosta','Luka','Maksim','Milena','Miroslav','Nadezhda','Nikolai','Oksana','Pavel','Sasha','Tanya','Vadim','Viktor','Yelena','Zoran',
+  // Celtas, Franceses & Italianos
+  'Aidan','Benoit','Brigid','Callum','Camille','Celine','Ciaran','Dante','Eamon','Enzo','Etienne','Fiona','Gael','Giulia','Livia','Lorenzo','Maeve','Margaux','Matteo','Niamh','Orla','Ronan','Sienna','Theo',
+  // Gregos & Latinos
+  'Ariadne','Cassian','Cássio','Chloe','Damon','Eleni','Evander','Ianthe','Julian','Livia','Lucian','Lyra','Marcus','Nikos','Octavia','Orfeu','Phaedra','Selene','Thales','Valerius',
+  // Africanos (romanizados)
+  'Abebe','Abena','Ade','Amadi','Amani','Ayana','Chidi','Dakarai','Eshe','Idris','Imani','Jabari','Kofi','Kwame','Makena','Nia','Nuru','Sadiq','Tarik','Zola','Zuri',
+  // Chineses & Coreanos (romanizados)
+  'Bao','Chen','Dae','Eun','Feng','Hana','Hao','Jae','Ji','Jin','Jun','Lan','Lei','Lin','Min','Ming','Qian','Seo','Shan','Shu','Soo','Tae','Wei','Xiao','Yan','Yoon','Zhen',
+  // Fantasia / Atemporais
+  'Aelindra','Caelum','Corvus','Draven','Elara','Elowen','Garrick','Kael','Kaelen','Lírio','Malakor','Morwen','Nyx','Rowan','Serafina','Sylas','Vaelor','Vesper','Vorath'
+];
 
-export function generateRpgNpcName(archetype = 'generic') {
-  const keys = Object.keys(RPG_NAMES);
-  const bucket = RPG_NAMES[archetype] || RPG_NAMES[keys[Math.floor(Math.random() * keys.length)]];
-  const first = bucket.first[Math.floor(Math.random() * bucket.first.length)];
-  if (!bucket.last.length) return first;
-  const last = bucket.last[Math.floor(Math.random() * bucket.last.length)];
+const WORLD_SURNAMES = [
+  'Almeida','Andrade','Ashford','Barbosa','Bauer','Bellini','Berg','Castillo','Costa','Cross','Duarte','Ferreira','Fontes','Gomes','Hansen','Ito','Keller','Kovacs','Laurent','Lima','Mendes','Moreau','Mori','Navarro','Nogueira','Novak','Oliveira','Pereira','Ribeiro','Rossi','Saito','Santos','Sato','Silva','Sorensen','Takahashi','Tavares','Vale','Vargas','Vesper','Vidal','Volkov','Weber','Zhang'
+];
+
+let nameDeck = [];
+function nextUniqueName() {
+  if (!nameDeck.length) {
+    nameDeck = [...WORLD_NAMES];
+    for (let i = nameDeck.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [nameDeck[i], nameDeck[j]] = [nameDeck[j], nameDeck[i]];
+    }
+  }
+  return nameDeck.pop();
+}
+
+export function generateRpgNpcName(options = {}) {
+  const withSurname = typeof options === 'object' && options?.withSurname === true;
+  const first = nextUniqueName();
+  if (!withSurname) return first;
+  const last = WORLD_SURNAMES[Math.floor(Math.random() * WORLD_SURNAMES.length)];
   return `${first} ${last}`;
 }
 
@@ -323,9 +338,10 @@ export function bindNpcStudio(root) {
 export function renderCrowdStudio() {
   const defaultKey = 'stroll';
   const preset = ambientPresets[defaultKey];
+  const countChips = [1, 3, 6, 10, 15, 20];
   return `<div class="crowd-studio" data-crowd-studio>
     <input type="hidden" name="preset" value="${defaultKey}" data-crowd-preset-input>
-    <p class="muted" style="margin:0 0 10px">Escolha um comportamento pronto para dar vida à cena. Ao confirmar, basta desenhar a área ou rota diretamente no mapa.</p>
+    <p class="muted" style="margin:0 0 10px">Escolha um comportamento pronto para dar vida à cena. Ao confirmar, basta marcar os pontos ou desenhar a área diretamente no mapa.</p>
     <div class="crowd-preset-grid" role="group" aria-label="Perfis de figurantes">
       ${CROWD_CARDS.map(([key, emoji, title, desc]) =>
         `<button type="button" class="crowd-preset-card${key === defaultKey ? ' is-selected' : ''}" data-crowd-preset="${key}" aria-pressed="${key === defaultKey}">
@@ -339,15 +355,11 @@ export function renderCrowdStudio() {
       <label>Nome do grupo / figurante
         <input type="text" name="name" value="Cidadão" required maxlength="60" data-crowd-name>
       </label>
-      <label>Quantidade
-        <select name="count">
-          <option value="1">1 figurante</option>
-          <option value="2">2 figurantes</option>
-          <option value="3" selected>3 figurantes</option>
-          <option value="4">4 figurantes</option>
-          <option value="5">5 figurantes</option>
-          <option value="6">6 figurantes</option>
-        </select>
+      <label>Quantidade (1 a 24)
+        <input type="number" name="count" value="3" min="1" max="24" step="1" required data-crowd-count>
+        <div class="crowd-count-chips" role="group" aria-label="Quantidades rápidas">
+          ${countChips.map(n => `<button type="button" class="btn small${n === 3 ? ' primary' : ' ghost'}" data-crowd-count-chip="${n}" aria-pressed="${n === 3}">${n}</button>`).join('')}
+        </div>
       </label>
     </div>
     <div class="form-grid">
@@ -360,8 +372,18 @@ export function renderCrowdStudio() {
         </select>
       </label>
     </div>
-    <div class="actions" style="justify-content:flex-end;margin-top:10px">
-      <button type="submit" class="btn primary">Criar e desenhar no mapa →</button>
+    <div class="crowd-images-box">
+      <div class="crowd-images-head">
+        <label class="btn small crowd-images-pick">
+          🖼 Escolher imagens (até 12)
+          <input type="file" name="crowdPortraits" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden data-crowd-files>
+        </label>
+        <small class="muted" data-crowd-files-status>Opcional · distribuídas automaticamente entre os figurantes.</small>
+      </div>
+      <div class="crowd-thumb-strip" data-crowd-thumbs hidden></div>
+    </div>
+    <div class="actions" style="justify-content:flex-end;margin-top:12px">
+      <button type="submit" class="btn primary">Criar e marcar no mapa →</button>
     </div>
   </div>`;
 }
@@ -369,14 +391,72 @@ export function renderCrowdStudio() {
 export function bindCrowdStudio(root) {
   const studio = root?.querySelector('[data-crowd-studio]');
   if (!studio) return;
+  const form = studio.closest('form');
   const defaults = {
-    stroll: {name: 'Cidadão', count: '3'},
-    guard: {name: 'Guarda', count: '1'},
-    idle: {name: 'Morador', count: '1'},
-    passerby: {name: 'Transeunte', count: '2'},
-    play: {name: 'Criança', count: '3'}
+    stroll: {name: 'Cidadão', count: 3},
+    guard: {name: 'Guarda', count: 1},
+    idle: {name: 'Morador', count: 1},
+    passerby: {name: 'Transeunte', count: 2},
+    play: {name: 'Criança', count: 3}
   };
+  let files = [];
+  let thumbUrls = [];
+  if (form) form._crowdFiles = files;
+
+  const syncCountChips = value => {
+    const num = Math.max(1, Math.min(24, Math.trunc(Number(value)) || 1));
+    for (const chip of studio.querySelectorAll('[data-crowd-count-chip]')) {
+      const active = Number(chip.dataset.crowdCountChip) === num;
+      chip.classList.toggle('primary', active);
+      chip.classList.toggle('ghost', !active);
+      chip.setAttribute('aria-pressed', String(active));
+    }
+  };
+
+  const renderThumbs = () => {
+    for (const url of thumbUrls) { try { URL.revokeObjectURL(url); } catch {} }
+    thumbUrls = [];
+    const strip = studio.querySelector('[data-crowd-thumbs]');
+    const status = studio.querySelector('[data-crowd-files-status]');
+    if (form) form._crowdFiles = files;
+    if (!strip) return;
+    if (!files.length) {
+      strip.hidden = true;
+      strip.innerHTML = '';
+      if (status) status.textContent = 'Opcional · distribuídas automaticamente entre os figurantes.';
+      return;
+    }
+    strip.hidden = false;
+    if (status) status.textContent = `${files.length} imagem(ns) pronta(s) · distribuídas entre o grupo.`;
+    strip.innerHTML = files.map((file, idx) => {
+      const url = typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(file) : '';
+      if (url) thumbUrls.push(url);
+      return `<div class="crowd-thumb" title="${esc(file.name)}">
+        ${url ? `<img src="${url}" alt="${esc(file.name)}">` : ''}
+        <button type="button" class="crowd-thumb-remove" data-crowd-remove="${idx}" aria-label="Remover imagem">×</button>
+      </div>`;
+    }).join('');
+  };
+
   studio.addEventListener('click', event => {
+    const removeBtn = event.target.closest('[data-crowd-remove]');
+    if (removeBtn) {
+      const idx = Number(removeBtn.dataset.crowdRemove);
+      if (Number.isInteger(idx) && idx >= 0 && idx < files.length) {
+        files = files.filter((_, i) => i !== idx);
+        renderThumbs();
+      }
+      return;
+    }
+
+    const chip = event.target.closest('[data-crowd-count-chip]');
+    if (chip) {
+      const countEl = studio.querySelector('[data-crowd-count]');
+      if (countEl) countEl.value = chip.dataset.crowdCountChip;
+      syncCountChips(chip.dataset.crowdCountChip);
+      return;
+    }
+
     const card = event.target.closest('[data-crowd-preset]');
     if (!card) return;
     const key = card.dataset.crowdPreset;
@@ -390,9 +470,29 @@ export function bindCrowdStudio(root) {
     }
     const nameEl = studio.querySelector('[data-crowd-name]');
     const actEl = studio.querySelector('[data-crowd-activity]');
-    const countEl = studio.querySelector('[name="count"]');
+    const countEl = studio.querySelector('[data-crowd-count]');
     if (nameEl && defaults[key]) nameEl.value = defaults[key].name;
     if (actEl) actEl.value = preset.activity || '';
-    if (countEl && defaults[key]) countEl.value = defaults[key].count;
+    if (countEl && defaults[key]) {
+      countEl.value = String(defaults[key].count);
+      syncCountChips(defaults[key].count);
+    }
+  });
+
+  studio.addEventListener('input', event => {
+    if (event.target.matches('[data-crowd-count]')) {
+      syncCountChips(event.target.value);
+    }
+  });
+
+  studio.addEventListener('change', event => {
+    if (event.target.matches('[data-crowd-files]')) {
+      const picked = [...(event.target.files || [])];
+      if (picked.length) {
+        files = [...files, ...picked].slice(0, 12);
+        renderThumbs();
+      }
+      event.target.value = '';
+    }
   });
 }

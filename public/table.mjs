@@ -31,7 +31,11 @@ const icons = {
   image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1"/><path d="m3 17 5-5 4 4 4-7 5 7"/>',
   tokenAdd:'<circle cx="9" cy="8" r="4"/><path d="M2 20v-2a6 6 0 0 1 10-4"/><path d="M18 13v8M14 17h8"/>',
   lootItem:'<path d="M4 9h16v11H4z"/><path d="M3 9l2-4h14l2 4"/><path d="M10 13h4"/>',
-  flag:'<path d="M5 22V3m0 1c5-4 9 4 14 0v10c-5 4-9-4-14 0"/>'
+  flag:'<path d="M5 22V3m0 1c5-4 9 4 14 0v10c-5 4-9-4-14 0"/>',
+  bubble:'<path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7A8.4 8.4 0 0 1 4 11.5 8.5 8.5 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5z"/>',
+  pause:'<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
+  play:'<path d="m7 4 13 8-13 8z"/>',
+  clearUsers:'<circle cx="9" cy="8" r="4"/><path d="M2 20v-2a6 6 0 0 1 10-4"/><path d="m16 14 6 6m0-6-6 6"/>'
 };
 const icon = name => '<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[name]+'</svg>';
 const button = (label,act,id='',glyph='') => '<button type="button" class="btn small" data-act="'+act+'" data-id="'+escape(id)+'">'+(glyph?icon(glyph):'')+escape(label)+'</button>';
@@ -594,6 +598,43 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
     const y=clamp(token.y+size/2-height/2,0,Math.max(0,table.grid.rows-height));
     return {x:Number(x.toFixed(2)),y:Number(y.toFixed(2)),width:Number(width.toFixed(2)),height:Number(height.toFixed(2))};
   }
+  function rdpSimplify(pts,epsilon){
+    if(pts.length<=2)return pts;
+    const first=pts[0],last=pts[pts.length-1];
+    const dx=last.x-first.x,dy=last.y-first.y,lenSq=dx*dx+dy*dy;
+    let maxDist=-1,index=0;
+    for(let i=1;i<pts.length-1;i++){
+      const p=pts[i];
+      let dist;
+      if(lenSq<1e-9)dist=Math.hypot(p.x-first.x,p.y-first.y);
+      else{
+        const t=clamp(((p.x-first.x)*dx+(p.y-first.y)*dy)/lenSq,0,1);
+        dist=Math.hypot(p.x-(first.x+t*dx),p.y-(first.y+t*dy));
+      }
+      if(dist>maxDist){maxDist=dist;index=i;}
+    }
+    if(maxDist>epsilon){
+      const left=rdpSimplify(pts.slice(0,index+1),epsilon);
+      const right=rdpSimplify(pts.slice(index),epsilon);
+      return left.slice(0,-1).concat(right);
+    }
+    return [first,last];
+  }
+  function simplifyPolygon(rawPoints,maxPoints=64){
+    if(!Array.isArray(rawPoints)||rawPoints.length<=maxPoints)return rawPoints||[];
+    let epsilon=0.06,result=rawPoints;
+    for(let step=0;step<14&&result.length>maxPoints;step++){
+      result=rdpSimplify(rawPoints,epsilon);
+      epsilon*=1.5;
+    }
+    if(result.length>maxPoints){
+      const stride=result.length/maxPoints;
+      const sampled=[];
+      for(let i=0;i<maxPoints;i++)sampled.push(result[Math.min(result.length-1,Math.floor(i*stride))]);
+      return sampled;
+    }
+    return result;
+  }
   function routeControls(token){
     if(!row.master||routeDraft?.id===token.id||token.characterId&&!row.state.characters?.some(c=>c.id===token.characterId&&c.characterType==='npc'))return '';
     const control=(key,title,disabled=false)=>'<button type="button" class="btn small" data-patrol="'+key+'" '+(disabled?'disabled':'')+'>'+title+'</button>';
@@ -606,10 +647,15 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
     const hasWanderZone=Boolean(area?.length>=3||bounds);
     const canStart=mode==='idle'?true:mode==='wander'?hasWanderZone:points.length>=2;
     const hint=mode==='wander'
-      ?(hasWanderZone?'Área pronta. Arraste para redesenhar ou clique em Iniciar.':'Arraste no mapa para desenhar a área livre.')
+      ?(area?.length>=3?'Área pronta ('+area.length+' vértices). Clique para adicionar cantos, arraste para redesenhar ou clique em Iniciar.'
+        :area?.length>0?'Clique para marcar mais cantos ('+area.length+'/3 mínimo) ou arraste para desenhar à mão livre.'
+        :bounds?'Área retangular pronta. Clique nos cantos ou arraste para redesenhar, ou clique em Iniciar.'
+        :'Clique nos cantos ou arraste no mapa para desenhar a área livre.')
       :mode==='idle'
-        ?'Fica no ponto atual com giros naturais.'
-        :'Clique no mapa para marcar paradas ('+points.length+').';
+        ?(points.length?'Ponto marcado. Clique em outro local para reposicionar ou em Iniciar.':'Clique no mapa para posicionar ou clique em Iniciar na posição atual.')
+        :(points.length===0?'Clique no mapa para marcar o Ponto 1 (início da rota).'
+          :points.length===1?'Ponto 1 marcado. Clique no mapa para marcar o próximo ponto.'
+          :'Clique no mapa para marcar paradas ('+points.length+' pontos).');
     const presetOptions='<option value="">Personalizado</option>'+Object.entries(ambientPresets).map(([key,item])=>'<option value="'+key+'" '+(preset===key?'selected':'')+'>'+escape(item.label)+'</option>').join('');
     const portraitPool=Array.isArray(token?.portraits)&&token.portraits.length?token.portraits:token?.portrait?[token.portrait]:[];
     const colorOptions=Object.entries(characterColorNames).map(([k,label])=>'<option value="'+escape(k)+'" '+(k===color?'selected':'')+'>'+escape(label)+'</option>').join('');
@@ -624,10 +670,11 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
       '<label>Atividade <input type="text" maxlength="32" list="vtt-activity-presets" data-route-activity value="'+escape(activity)+'" placeholder="Ex.: Em ronda…"></label>'+
       '<datalist id="vtt-activity-presets"><option value="Pescando"></option><option value="Conversando"></option><option value="Passeando"></option><option value="Brincando"></option><option value="Caminhando"></option><option value="Em ronda"></option></datalist>'+
       (mode==='pass'?'<label>Fora da cena <select data-route-cooldown>'+[[10,'10 s'],[15,'15 s'],[30,'30 s'],[60,'1 min']].map(([n,label])=>'<option value="'+n+'" '+(n===cooldown?'selected':'')+'>'+label+'</option>').join('')+'</select></label><label class="check"><input type="checkbox" data-route-vary '+(varyAppearance?'checked':'')+'> Variar visual</label>':'')+
-      (!token?.characterId&&mode!=='idle'?'<label>Qtd. <select data-route-count>'+[1,2,3,4,5,6].map(n=>'<option value="'+n+'" '+(n===count?'selected':'')+'>'+(n===1?'Só este':n+' figurantes')+'</option>').join('')+'</select></label>':'')+
+      (!token?.characterId&&mode!=='idle'?'<label>Qtd. (1–24) <input type="number" min="1" max="24" step="1" value="'+count+'" data-route-count style="width:68px"></label>':'')+
       (!token?.characterId?'<label class="check"><input type="checkbox" data-route-ambient '+(ambient||count>1?'checked':'')+'> Figurante</label>':'')+
       '<div class="vtt-route-adv-row"><label class="btn small">+ Imagens<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden data-route-portraits></label>'+(portraitPool.length?'<button type="button" class="btn small ghost" data-patrol="clearPortraits">Limpar ('+portraitPool.length+')</button>':'')+'<label>Cor <select data-route-color>'+colorOptions+'</select></label><label>Ícone <select data-route-icon>'+iconOptions+'</select></label></div>'+
     '</div></details>';
+    const canUndo=mode==='wander'?Boolean(area?.length>0):(!['idle'].includes(mode)&&points.length>0);
     return '<div class="vtt-route-hud" data-route-hud>'+
       '<div class="vtt-opt-row">'+
         '<div class="vtt-chip-group" role="group" aria-label="Tipo de rotina">'+
@@ -639,32 +686,41 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
       '</div>'+
       '<div class="vtt-opt-row">'+
         '<small class="vtt-route-hud-hint">'+hint+'</small>'+
-        (mode==='wander'?'<button type="button" class="btn small" data-patrol="zoneAround">Área 4×4</button>'+(hasWanderZone?'<button type="button" class="btn small ghost" data-patrol="clearZone">Limpar</button>':''):'')+
-        (!['wander','idle'].includes(mode)?'<button type="button" class="btn small" data-patrol="undo" '+(points.length<2?'disabled':'')+'>↶ Ponto</button>':'')+
+        (mode==='wander'?'<button type="button" class="btn small" data-patrol="zoneAround">Área 4×4</button>'+(hasWanderZone||area?.length?'<button type="button" class="btn small ghost" data-patrol="clearZone">Limpar</button>':''):'')+
+        (mode!=='idle'?'<button type="button" class="btn small" data-patrol="undo" '+(canUndo?'':'disabled')+'>↶ Ponto</button>':'')+
         '<button type="button" class="btn small primary" data-patrol="start" '+(canStart?'':'disabled')+'>▶ Iniciar</button>'+
         '<button type="button" class="btn small ghost" data-patrol="cancel">Cancelar</button>'+
       '</div></div>';
   }
   function paintRoute(){
     const preview=root?.querySelector('.vtt-preview');
-    if(!preview)return;
-    if(routeDraft){
-      if(routeDraft.mode==='wander'){
-        if(routeDraft.area?.length>=3){
-          const pts=routeDraft.area.map(p=>p.x+','+p.y).join(' ');
-          preview.innerHTML='<polygon points="'+pts+'" fill="#76e3c326" stroke="#76e3c3" stroke-width="2.5" stroke-dasharray="6 3" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>';
-        }else if(routeDraft.bounds){
-          const b=routeDraft.bounds;
-          preview.innerHTML='<rect x="'+b.x+'" y="'+b.y+'" width="'+b.width+'" height="'+b.height+'" fill="#76e3c322" stroke="#76e3c3" stroke-width="2.5" stroke-dasharray="6 3" vector-effect="non-scaling-stroke"/>';
+    if(preview&&gesture?.kind!=='wanderLasso'){
+      if(routeDraft){
+        if(routeDraft.mode==='wander'){
+          if(routeDraft.area?.length>=3){
+            const pts=routeDraft.area.map(p=>p.x+','+p.y).join(' ');
+            const dots=routeDraft.area.length<=32?routeDraft.area.map(p=>'<circle cx="'+p.x+'" cy="'+p.y+'" r=".12" fill="#76e3c3"/>').join(''):'';
+            preview.innerHTML='<polygon points="'+pts+'" fill="#76e3c326" stroke="#76e3c3" stroke-width="2.5" stroke-dasharray="6 3" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>'+dots;
+          }else if(routeDraft.area?.length>0){
+            const pts=routeDraft.area.map(p=>p.x+','+p.y).join(' ');
+            const dots=routeDraft.area.map((p,i)=>'<circle cx="'+p.x+'" cy="'+p.y+'" r="'+(i===0?'.18':'.13')+'" fill="#76e3c3"/>').join('');
+            preview.innerHTML=(routeDraft.area.length>=2?'<polyline points="'+pts+'" fill="none" stroke="#76e3c3" stroke-width="2.5" stroke-dasharray="6 3" vector-effect="non-scaling-stroke"/>':'')+dots;
+          }else if(routeDraft.bounds){
+            const b=routeDraft.bounds;
+            preview.innerHTML='<rect x="'+b.x+'" y="'+b.y+'" width="'+b.width+'" height="'+b.height+'" fill="#76e3c322" stroke="#76e3c3" stroke-width="2.5" stroke-dasharray="6 3" vector-effect="non-scaling-stroke"/>';
+          }else preview.replaceChildren();
+        }else if(routeDraft.mode==='idle'){
+          const half=routeDraft.size/2;
+          const token=(row.state.tokens||[]).find(t=>t.id===routeDraft.id);
+          const p=routeDraft.points[0]||(token?{x:token.x,y:token.y}:null);
+          if(p)preview.innerHTML='<circle cx="'+(p.x+half)+'" cy="'+(p.y+half)+'" r="'+(half+0.35)+'" fill="none" stroke="#76e3c3" stroke-width="2" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>';
+          else preview.replaceChildren();
+        }else if(routeDraft.points.length){
+          const half=routeDraft.size/2,points=routeDraft.points.map(p=>[p.x+half,p.y+half]);
+          preview.innerHTML=(points.length>=2?'<polyline points="'+points.join(' ')+'" fill="none" stroke="#76e3c3" stroke-width="3" stroke-dasharray="6 3" vector-effect="non-scaling-stroke"/>':'')+points.map(([x,y],i)=>'<circle cx="'+x+'" cy="'+y+'" r="'+(i===0?'.20':'.14')+'" fill="'+(i===0?'#b5f7df':'#76e3c3')+'"/>').join('');
         }else preview.replaceChildren();
-      }else if(routeDraft.mode==='idle'){
-        const half=routeDraft.size/2,p=routeDraft.points[0];
-        preview.innerHTML='<circle cx="'+(p.x+half)+'" cy="'+(p.y+half)+'" r="'+(half+0.35)+'" fill="none" stroke="#76e3c3" stroke-width="2" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>';
-      }else{
-        const half=routeDraft.size/2,points=routeDraft.points.map(p=>[p.x+half,p.y+half]);
-        preview.innerHTML='<polyline points="'+points.join(' ')+'" fill="none" stroke="#76e3c3" stroke-width="3" stroke-dasharray="6 3" vector-effect="non-scaling-stroke"/>'+points.map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r=".14" fill="#76e3c3"/>').join('');
-      }
-    }else preview.replaceChildren();
+      }else preview.replaceChildren();
+    }
     const hud=root?.querySelector('[data-route-hud]');
     if(hud)hud.outerHTML=routeHudMarkup();
     root.querySelector('[data-table-selection]').innerHTML=selectedMarkup();
@@ -866,7 +922,7 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
     return '<section class="vtt"><div class="vtt-heading"><div class="vtt-heading-meta"><span class="vtt-eyebrow" data-table-campaign-name>'+escape(row.state.name)+'</span><h1>Mesa virtual</h1><span class="subtitle" data-table-scene-name>'+escape([row.state.sessionName,row.state.scene].filter(Boolean).join(' · ')||'Cena atual')+'</span></div><div class="actions"><button type="button" class="btn small vtt-fullscreen" data-act="tableFullscreen">'+icon('fit')+'<span class="vtt-enter-label">Tela cheia</span><span class="vtt-exit-label">Sair</span></button>'+microphoneControl()+'<button type="button" class="btn small ghost vtt-dock-toggle" data-vtt-dock-toggle aria-expanded="'+dockOpen+'" title="'+(dockOpen?'Recolher painel lateral':'Abrir painel lateral')+'">'+(dockOpen?'Ocultar painel ›':'‹ Painel')+'</button></div></div>'+
       '<div class="vtt-layout'+(dockOpen?'':' is-dock-collapsed')+'"><div class="vtt-scene-column"><section class="vtt-stage'+(row.master?' is-master-layers':'')+(toolLabelsOpen?'':' is-rail-compact')+'"><div class="vtt-toolbar" role="toolbar" aria-label="Ferramentas da mesa"><button type="button" class="btn vtt-tools-toggle" aria-expanded="false" aria-controls="vtt-tool-list" data-tool-list-toggle>Ferramentas · <span data-active-tool>'+toolLabel(tool)+'</span></button><div class="vtt-tools'+(row.master?' is-layered':'')+(toolLabelsOpen?'':' is-compact')+'" id="vtt-tool-list" data-vtt-layer-shell>'+
       (row.master?masterToolsMarkup:playerToolButtons)+'</div>'+
-      '<div class="vtt-view-controls"><span class="vtt-connection" data-table-connection role="status" aria-live="polite">Conectando…</span><button class="vtt-tool" type="button" data-table-zoom="out" aria-label="Diminuir zoom" title="Diminuir zoom">'+icon('zoomOut')+'</button><span data-table-zoom-label>'+Math.round(zoom*100)+'%</span><button class="vtt-tool" type="button" data-table-zoom="in" aria-label="Aumentar zoom" title="Aumentar zoom">'+icon('zoomIn')+'</button><button class="vtt-tool" type="button" data-table-zoom="fit" aria-label="Ajustar mapa à tela" title="Ajustar mapa à tela">'+icon('fit')+'</button><button class="vtt-tool" type="button" data-table-action="dragRulerToggle" aria-pressed="'+dragRulerEnabled+'" title="'+(dragRulerEnabled?'Desativar régua automática ao arrastar tokens':'Ativar régua automática ao arrastar tokens')+'" aria-label="Régua ao arrastar tokens">'+icon('measure')+'<span>Régua auto</span></button><button class="vtt-tool" type="button" data-table-action="ambientBubblesToggle" aria-pressed="'+ambientBubblesEnabled+'" title="'+(ambientBubblesEnabled?'Ocultar balões de atividade dos figurantes':'Mostrar balões de atividade dos figurantes')+'" aria-label="Balões de atividade dos figurantes">'+icon('ping')+'<span>Balões NPC</span></button>'+(row.master&&(row.state.table?.patrolRunning>0||row.state.table?.patrolPaused>0)?'<button class="vtt-tool" type="button" data-table-action="sceneLifeToggle" aria-pressed="'+(row.state.table?.patrolRunning>0)+'" title="'+(row.state.table?.patrolRunning>0?'Pausar todas as rotas e figurantes da cena':'Retomar todas as rotas e figurantes da cena')+'"><span>'+(row.state.table?.patrolRunning>0?'⏸ Pausar vida':'▶ Retomar vida')+'</span></button>':'')+(row.master&&(row.state.tokens||[]).some(t=>t.ambient)?'<button class="vtt-tool" type="button" data-table-action="clearAmbient" data-table-toolbar-clear-ambient title="Remover todos os figurantes desta cena"><span>✕ Figurantes</span></button>':'')+'</div></div><div class="vtt-measure-options" '+(tool==='measure'?'':'hidden')+'><label>Régua <select data-measure-mode><option value="direct">Linha direta</option><option value="path" '+(measureMode==='path'?'selected':'')+'>Percurso por pontos</option></select></label><button type="button" class="btn small" data-table-action="measureUndo" '+(measureMode==='path'?'':'hidden')+'>Desfazer ponto</button><button type="button" class="btn small" data-table-action="measureClear">Limpar medida</button></div><div class="vtt-ping-options" '+(tool==='ping'?'':'hidden')+'><label>Sinal no mapa <select data-ping-signal>'+Object.entries(pingNames).map(([key,label])=>'<option value="'+key+'" '+(key===pingSignal?'selected':'')+'>'+label+'</option>').join('')+'</select></label></div>'+drawingOptions()+routeHudMarkup()+
+      '<div class="vtt-view-controls"><span class="vtt-connection" data-table-connection role="status" aria-live="polite">Conectando…</span><button class="vtt-tool" type="button" data-table-zoom="out" aria-label="Diminuir zoom" title="Diminuir zoom">'+icon('zoomOut')+'</button><span data-table-zoom-label>'+Math.round(zoom*100)+'%</span><button class="vtt-tool" type="button" data-table-zoom="in" aria-label="Aumentar zoom" title="Aumentar zoom">'+icon('zoomIn')+'</button><button class="vtt-tool" type="button" data-table-zoom="fit" aria-label="Ajustar mapa à tela" title="Ajustar mapa à tela">'+icon('fit')+'</button><button class="vtt-tool" type="button" data-table-action="dragRulerToggle" aria-pressed="'+dragRulerEnabled+'" title="'+(dragRulerEnabled?'Desativar régua automática ao arrastar tokens':'Ativar régua automática ao arrastar tokens')+'" aria-label="Régua ao arrastar tokens">'+icon('measure')+'<span>Régua auto</span></button><button class="vtt-tool" type="button" data-table-action="ambientBubblesToggle" aria-pressed="'+ambientBubblesEnabled+'" title="'+(ambientBubblesEnabled?'Ocultar balões de atividade dos figurantes':'Mostrar balões de atividade dos figurantes')+'" aria-label="Balões de atividade dos figurantes">'+icon('bubble')+'<span>Balões NPC</span></button>'+(row.master&&(row.state.table?.patrolRunning>0||row.state.table?.patrolPaused>0)?'<button class="vtt-tool" type="button" data-table-action="sceneLifeToggle" aria-pressed="'+(row.state.table?.patrolRunning>0)+'" title="'+(row.state.table?.patrolRunning>0?'Pausar todas as rotas e figurantes da cena':'Retomar todas as rotas e figurantes da cena')+'" aria-label="'+(row.state.table?.patrolRunning>0?'Pausar vida da cena':'Retomar vida da cena')+'">'+icon(row.state.table?.patrolRunning>0?'pause':'play')+'<span>'+(row.state.table?.patrolRunning>0?'⏸ Pausar vida':'▶ Retomar vida')+'</span></button>':'')+(row.master&&(row.state.tokens||[]).some(t=>t.ambient)?'<button class="vtt-tool" type="button" data-table-action="clearAmbient" data-table-toolbar-clear-ambient title="Remover todos os figurantes desta cena" aria-label="Remover todos os figurantes desta cena">'+icon('clearUsers')+'<span>✕ Figurantes</span></button>':'')+'</div></div><div class="vtt-measure-options" '+(tool==='measure'?'':'hidden')+'><label>Régua <select data-measure-mode><option value="direct">Linha direta</option><option value="path" '+(measureMode==='path'?'selected':'')+'>Percurso por pontos</option></select></label><button type="button" class="btn small" data-table-action="measureUndo" '+(measureMode==='path'?'':'hidden')+'>Desfazer ponto</button><button type="button" class="btn small" data-table-action="measureClear">Limpar medida</button></div><div class="vtt-ping-options" '+(tool==='ping'?'':'hidden')+'><label>Sinal no mapa <select data-ping-signal>'+Object.entries(pingNames).map(([key,label])=>'<option value="'+key+'" '+(key===pingSignal?'selected':'')+'>'+label+'</option>').join('')+'</select></label></div>'+drawingOptions()+routeHudMarkup()+
       '<div class="vtt-viewport" tabindex="0" role="region" aria-label="Mapa interativo. Use as ferramentas para medir, apontar e movimentar tokens.">'+sceneMarkup()+
       (!row.state.map?'<p class="vtt-map-hint">'+(row.master?'Envie um mapa ou use a grade para começar.':'A cena está pronta para os tokens.')+'</p>':'')+'</div>'+
       '<div class="vtt-statusbar"><span data-table-help role="status" aria-live="polite">'+help()+'</span><span>'+table.grid.columns+' × '+table.grid.rows+' células · '+table.grid.size+' '+escape(table.grid.unit)+' / célula'+(table.fog.enabled?' · Névoa ativa':'')+'</span></div><p class="vtt-vision-hint" data-vision-hint '+(table.darkness.enabled?'':'hidden')+'>'+(row.master?'Escuridão ativa · selecione um token para inspecionar seu campo de visão.':'Escuridão ativa · sua visão acompanha seus tokens. Use os controles de direção após selecionar seu token.')+'</p><div data-table-selection>'+selectedMarkup()+'</div></section></div>'+
@@ -1139,12 +1195,14 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
   }
 
   function resetGesture(keepPoints=false) {
+    const wasWander=gesture?.kind==='wanderLasso';
     if(!keepPoints)syncPoints();
     queueVision();
     gesture=null;
     if(viewport)delete viewport.dataset.panning;
     clearDragRuler();
-    root?.querySelector('.vtt-preview')?.replaceChildren();
+    if(routeDraft&&!wasWander)paintRoute();
+    else if(!routeDraft)root?.querySelector('.vtt-preview')?.replaceChildren();
     const label=root?.querySelector('[data-table-help]');
     if (label) label.textContent=help();
   }
@@ -1206,15 +1264,19 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
     if(event.target.closest('[data-act="exploreOpen"]'))return;
     if(row.master&&['clue','sound'].includes(tool)){placePoint(tool,start,row.state.sceneId);return;}
     if(routeDraft&&row.master&&row.state.tokens.some(t=>t.id===routeDraft.id)){
-      if(routeDraft.mode==='idle'){event.preventDefault();return;}
+      const size=routeDraft.size;
+      if(routeDraft.mode==='idle'){
+        routeDraft.points=[{x:clamp(start.x-size/2,0,table.grid.columns-size),y:clamp(start.y-size/2,0,table.grid.rows-size)}];
+        paintRoute();event.preventDefault();return;
+      }
       if(routeDraft.mode==='wander'){
-        gesture={kind:'wanderLasso',pointer:event.pointerId,points:[{x:Number(start.x.toFixed(3)),y:Number(start.y.toFixed(3))}]};
+        const origin={x:Number(start.x.toFixed(3)),y:Number(start.y.toFixed(3))};
+        gesture={kind:'wanderLasso',pointer:event.pointerId,start:origin,points:[origin],dragging:false};
         viewport.setPointerCapture(event.pointerId);
         event.preventDefault();
         return;
       }
       if(routeDraft.points.length>=48){report('Use até 48 pontos.');return;}
-      const size=routeDraft.size;
       routeDraft.points.push({x:clamp(start.x-size/2,0,table.grid.columns-size),y:clamp(start.y-size/2,0,table.grid.rows-size)});
       paintRoute();event.preventDefault();return;
     }
@@ -1290,14 +1352,22 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
       if(gesture.moved){sendTokenPreview(gesture,'move');if(!row.master)explorationChanged();}
       else if(!row.master){syncPoints();explorationChanged();}
     } else if (gesture.kind==='wanderLasso') {
-      const last=gesture.points.at(-1);
-      if (!last||Math.hypot(end.x-last.x,end.y-last.y)>=0.12) {
-        if (gesture.points.length>=64) gesture.points=gesture.points.filter((_,idx)=>idx%2===0);
-        gesture.points.push({x:Number(end.x.toFixed(3)),y:Number(end.y.toFixed(3))});
+      if (!gesture.dragging && Math.hypot(end.x-gesture.start.x,end.y-gesture.start.y)>=0.25) {
+        gesture.dragging=true;
       }
-      const preview=root?.querySelector('.vtt-preview');
-      if (preview&&gesture.points.length>=2) {
-        preview.innerHTML='<polygon points="'+gesture.points.map(p=>p.x+','+p.y).join(' ')+'" fill="#76e3c326" stroke="#76e3c3" stroke-width="2.5" stroke-dasharray="6 3" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>';
+      if (gesture.dragging) {
+        const last=gesture.points.at(-1);
+        if (gesture.points.length<400 && (!last||Math.hypot(end.x-last.x,end.y-last.y)>=0.35)) {
+          gesture.points.push({x:Number(end.x.toFixed(3)),y:Number(end.y.toFixed(3))});
+        }
+        const preview=root?.querySelector('.vtt-preview');
+        if (preview&&gesture.points.length>=2) {
+          const pts=gesture.points.map(p=>p.x+','+p.y).join(' ');
+          const first=gesture.points[0],tail=gesture.points.at(-1);
+          preview.innerHTML='<polyline points="'+pts+'" fill="none" stroke="#76e3c3" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>'+
+            '<line x1="'+tail.x+'" y1="'+tail.y+'" x2="'+first.x+'" y2="'+first.y+'" stroke="#76e3c388" stroke-width="1.5" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>'+
+            '<circle cx="'+first.x+'" cy="'+first.y+'" r=".16" fill="#b5f7df"/>';
+        }
       }
     } else {
       if(gesture.kind==='draw'&&gesture.shape==='freehand'||gesture.kind==='fog'&&gesture.fogShape==='brush')addFreehandPoint(gesture,end);
@@ -1330,15 +1400,24 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
     if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
     if (active.kind==='wanderLasso') {
       if (routeDraft?.mode==='wander') {
-        const last=active.points.at(-1);
-        if (!last||Math.hypot(end.x-last.x,end.y-last.y)>=0.08) {
-          if (active.points.length>=64) active.points=active.points.filter((_,idx)=>idx%2===0);
-          active.points.push({x:Number(end.x.toFixed(3)),y:Number(end.y.toFixed(3))});
-        }
-        const box=polygonBounds(active.points,table.grid);
-        if (active.points.length>=3&&box&&(box.width>=0.5||box.height>=0.5)) {
-          routeDraft.area=active.points.slice(0,64);
-          routeDraft.bounds=box;
+        if (!active.dragging) {
+          const area=Array.isArray(routeDraft.area)?[...routeDraft.area]:[];
+          if (area.length<64) {
+            area.push(active.start);
+            routeDraft.area=area;
+            routeDraft.bounds=area.length>=3?polygonBounds(area,table.grid):null;
+          }
+        } else {
+          const last=active.points.at(-1);
+          if (active.points.length<400 && (!last||Math.hypot(end.x-last.x,end.y-last.y)>=0.15)) {
+            active.points.push({x:Number(end.x.toFixed(3)),y:Number(end.y.toFixed(3))});
+          }
+          const simplified=simplifyPolygon(active.points,64);
+          const box=polygonBounds(simplified,table.grid);
+          if (simplified.length>=3&&box&&(box.width>=0.5||box.height>=0.5)) {
+            routeDraft.area=simplified;
+            routeDraft.bounds=box;
+          }
         }
         paintRoute();
       }
@@ -1761,7 +1840,13 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
           routeDraft.bounds=defaultZoneAround(token);routeDraft.area=null;
         }else if(patrol==='clearZone'&&routeDraft){
           routeDraft.bounds=null;routeDraft.area=null;
-        }else if(patrol==='undo')routeDraft?.points.pop();
+        }else if(patrol==='undo'&&routeDraft){
+          if(routeDraft.mode==='wander'&&Array.isArray(routeDraft.area)&&routeDraft.area.length){
+            routeDraft.area.pop();
+            if(!routeDraft.area.length)routeDraft.area=null;
+            routeDraft.bounds=routeDraft.area?.length>=3?polygonBounds(routeDraft.area,table.grid):null;
+          }else routeDraft.points.pop();
+        }
         else if(patrol==='cancel')routeDraft=null;
         else if(patrol==='start'&&routeDraft){
           const draft=routeDraft;
@@ -1770,7 +1855,7 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
           try{
             await action('tokenPatrol',{
               id:selected,operation:'start',mode:draft.mode,
-              ...(draft.mode==='wander'?(draft.area?.length>=3?{area:draft.area,bounds:draft.bounds}:{bounds:draft.bounds}):draft.mode==='idle'?{}:{points:draft.points}),
+              ...(draft.mode==='wander'?(draft.area?.length>=3?{area:draft.area,bounds:draft.bounds}:{bounds:draft.bounds}):draft.mode==='idle'?(draft.points.length?{points:[draft.points[0]]}:{}):{points:draft.points}),
               ...(draft.mode!=='idle'?{speed:draft.speed}:{}),
               pause:draft.pause||0,
               ...(draft.color?{color:draft.color}:{}),
@@ -1971,7 +2056,7 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
       if(routeDraft&&event.target.matches('[data-route-pause]'))routeDraft.pause=Number(event.target.value);
       if(routeDraft&&event.target.matches('[data-route-cooldown]'))routeDraft.cooldown=Number(event.target.value);
       if(routeDraft&&event.target.matches('[data-route-vary]'))routeDraft.varyAppearance=event.target.checked;
-      if(routeDraft&&event.target.matches('[data-route-count]')){routeDraft.count=Number(event.target.value);if(routeDraft.count>1)routeDraft.ambient=true;paintRoute();}
+      if(routeDraft&&event.target.matches('[data-route-count]')){routeDraft.count=Math.max(1,Math.min(24,Math.trunc(Number(event.target.value))||1));if(routeDraft.count>1)routeDraft.ambient=true;paintRoute();}
       if(routeDraft&&event.target.matches('[data-route-ambient]'))routeDraft.ambient=event.target.checked;
       if(event.target.matches('[data-light-enabled]'))perform('tableSettings',{darkness:{enabled:event.target.checked}});
       if(event.target.matches('[data-light-level]'))perform('tableSettings',{darkness:{level:Number(event.target.value)}});
@@ -2210,15 +2295,16 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
       if(hasLife){
         const label=running?'⏸ Pausar vida':'▶ Retomar vida';
         const title=running?'Pausar todas as rotas e figurantes da cena':'Retomar todas as rotas e figurantes da cena';
-        if(lifeBtn){lifeBtn.setAttribute('aria-pressed',String(running));lifeBtn.title=title;lifeBtn.innerHTML='<span>'+label+'</span>';}
-        else root.querySelector('[data-table-action="ambientBubblesToggle"]')?.insertAdjacentHTML?.('afterend','<button class="vtt-tool" type="button" data-table-action="sceneLifeToggle" aria-pressed="'+running+'" title="'+title+'"><span>'+label+'</span></button>');
+        const glyph=icon(running?'pause':'play');
+        if(lifeBtn){lifeBtn.setAttribute('aria-pressed',String(running));lifeBtn.title=title;lifeBtn.setAttribute('aria-label',title);lifeBtn.innerHTML=glyph+'<span>'+label+'</span>';}
+        else root.querySelector('[data-table-action="ambientBubblesToggle"]')?.insertAdjacentHTML?.('afterend','<button class="vtt-tool" type="button" data-table-action="sceneLifeToggle" aria-pressed="'+running+'" title="'+title+'" aria-label="'+title+'">'+glyph+'<span>'+label+'</span></button>');
       }else lifeBtn?.remove?.();
       const hasAmbientTokens=currentTokens.some(t=>t.ambient);
       const clearBtn=root.querySelector('[data-table-toolbar-clear-ambient]');
       if(hasAmbientTokens){
         if(!clearBtn){
           const anchor=root.querySelector('[data-table-action="sceneLifeToggle"]')||root.querySelector('[data-table-action="ambientBubblesToggle"]');
-          anchor?.insertAdjacentHTML?.('afterend','<button class="vtt-tool" type="button" data-table-action="clearAmbient" data-table-toolbar-clear-ambient title="Remover todos os figurantes desta cena"><span>✕ Figurantes</span></button>');
+          anchor?.insertAdjacentHTML?.('afterend','<button class="vtt-tool" type="button" data-table-action="clearAmbient" data-table-toolbar-clear-ambient title="Remover todos os figurantes desta cena" aria-label="Remover todos os figurantes desta cena">'+icon('clearUsers')+'<span>✕ Figurantes</span></button>');
         }
       }else clearBtn?.remove?.();
     }
@@ -2292,6 +2378,7 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
       resize.observe(viewport);
     }
     if (measurement && tool==='measure') paintMeasurement(measurement);
+    if (routeDraft) paintRoute();
     paintPings();paintLoot();queueVision();
     setConnectionStatus(connectionStatus);
     loadPortraits();
@@ -2346,7 +2433,7 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
     events?.abort();resize?.disconnect();for(const timer of pingTimers)clearTimeout(timer);pingTimers.clear();clearRemoteMoves();gesture=null;touches.clear();rotationPreview=null;localPlacement=null;root=null;viewport=null;world=null;
   }
 
-  function startCrowdDraft(tokenId,{preset='stroll',count=1,activity='',color='slate'}={}){
+  function startCrowdDraft(tokenId,{preset='stroll',count=1,activity,color='slate',fresh=true}={}){
     if(!row?.master||!root)return;
     const token=(row.state.tokens||[]).find(t=>t.id===tokenId);
     if(!token)return;
@@ -2354,12 +2441,12 @@ export function createTabletop({microphoneControl=()=>'',action,openCharacter,qu
     const p=ambientPresets[preset]||ambientPresets.stroll;
     switchTool('select');
     routeDraft={
-      id:token.id,size:token.size||1,points:[{x:token.x,y:token.y}],
+      id:token.id,size:token.size||1,points:fresh?[]:[{x:token.x,y:token.y}],
       speed:p.speed||1,mode:p.mode||'wander',pause:p.pause||0,
-      cooldown:p.cooldown||15,activity:activity||p.activity||'',
+      cooldown:p.cooldown||15,activity:activity!==undefined?String(activity).trim():(p.activity||''),
       varyAppearance:Boolean(p.varyAppearance),bounds:null,area:null,
       preset,color:color||token.color||'slate',iconChoice:token.icon||'auto',
-      count:Math.max(1,Math.min(6,Number(count)||1)),ambient:p.ambient!==false||count>1
+      count:Math.max(1,Math.min(24,Math.trunc(Number(count))||1)),ambient:p.ambient!==false||count>1
     };
     paintRoute();
   }

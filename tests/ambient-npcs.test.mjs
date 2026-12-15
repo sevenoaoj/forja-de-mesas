@@ -496,3 +496,47 @@ test('Grupo Figurantes permanece aberto durante movimento a 60 FPS e clearAmbien
   });
   assert.deepEqual(calls, [{name: 'tableSceneLife', data: {operation: 'clearAmbient'}}]);
 });
+
+test('Figurantes em lote aceitam até 24 tokens e reposicionam o token base no Ponto 1 (sem prender ao centro)', async () => {
+  const r = await createRoom();
+  const gm = r.created.key;
+
+  // Token criado no centro do mapa (8, 5), mas a rota de passagem começa na borda esquerda (0, 2)
+  await r.act(gm, 'tokenAdd', {name: 'Multidão', x: 8, y: 5, color: 'slate'});
+  const crowdId = (await r.view(gm)).state.tokens.at(-1).id;
+  const startRes = await r.act(gm, 'tokenPatrol', {
+    id: crowdId,
+    operation: 'start',
+    mode: 'pass',
+    points: [{x: 0, y: 2}, {x: 15, y: 2}],
+    speed: 1.2,
+    cooldown: 10,
+    count: 18,
+    ambient: true
+  });
+  assert.equal(startRes.status, 200);
+  const crowd = (await startRes.json()).state.tokens.filter(t => t.name === 'Multidão');
+  assert.equal(crowd.length, 18);
+  const base = crowd.find(t => t.id === crowdId);
+  assert.equal(base.patrol.points[0].x, 0);
+  assert.equal(base.patrol.points[0].y, 2);
+  // Nenhum ponto preso ao centro antigo (8, 5)
+  assert.ok(base.patrol.points.every(p => p.y === 2));
+
+  // Modo idle com ponto explícito move o token base para o ponto escolhido
+  await r.act(gm, 'tokenAdd', {name: 'Vendedor', x: 8, y: 5, color: 'amber'});
+  const idleId = (await r.view(gm)).state.tokens.at(-1).id;
+  const idleRes = await r.act(gm, 'tokenPatrol', {
+    id: idleId,
+    operation: 'start',
+    mode: 'idle',
+    points: [{x: 3, y: 7}],
+    activity: 'Anunciando',
+    ambient: true
+  });
+  assert.equal(idleRes.status, 200);
+  const vendor = (await idleRes.json()).state.tokens.find(t => t.id === idleId);
+  assert.equal(vendor.x, 3);
+  assert.equal(vendor.y, 7);
+  assert.deepEqual(vendor.patrol.points, [{x: 3, y: 7}]);
+});

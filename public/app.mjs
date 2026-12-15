@@ -11,7 +11,7 @@ import {createSheetBuilder} from './sheet-builder.mjs';
 import {noteReader,collectMarkdown,journalEntries,renderJournal,journalEditor,journalFormData} from './journal.mjs';
 import {renderSceneManager,renderSceneCards} from './scenes.mjs';
 import {renderTokenAppearance,renderTokenPreview,updateTokenAppearance} from './token-editor.mjs';
-import {renderNpcStudio,bindNpcStudio,renderCrowdStudio,bindCrowdStudio} from './npc-studio.mjs';
+import {renderNpcStudio,bindNpcStudio,renderCrowdStudio,bindCrowdStudio,generateRpgNpcName,NPC_ARCHETYPES} from './npc-studio.mjs';
 import {renderClueStudio,renderSoundStudio,renderRegionStudio,updateVttObjectPreview} from './vtt-object-studios.mjs';
 import {createSheetMosaic,renderSheetMosaic,renderSheetLayoutEditor,sheetThemeStyle,sheetFieldTone} from './sheet-mosaic.mjs';
 import {mountVaultCanvas,prepSession,prepList,renderGmScreen,renderGmCards,gmCardEditor,gmTableRow,combatAudience,gmCategories,visibleGmCards,gmPartyFieldsEditor,initiativeRollSpec,rollDiceFormulaLocal} from './gm-screen.mjs';
@@ -1213,7 +1213,7 @@ function sheets(state) {
     return head(current.master?'Fichas & NPCs':'Fichas da campanha','Crie personagens, NPCs rápidos ou gerencie fichas da mesa.',
       (current.master?button('Estúdio de Fichas','sheetBuilder','small ghost'):button('Modelos salvos','sheetTemplates','small ghost'))+
       (current.master?button('Grupos','partyRoster','small ghost')+button('Tema','campaignSheetTheme','small ghost')+(state.characters.some(c=>c.masteries?.length)?button('Renovar maestrias','sheetMasteryRefresh','small ghost'):''):'')+
-      (current.master?button('Novo NPC','npcStudio','primary','plus')+button('Nova ficha','character','small','plus'):current.role==='spectator'?'':button('Minha ficha','character','primary','plus')))+
+      (current.master?button('Nova ficha','character','primary','plus'):current.role==='spectator'?'':button('Minha ficha','character','primary','plus')))+
       filterBar+'<div data-sheets-grid>'+characterCards(filtered)+'</div>';
   }
   sheetMosaic.sync(state,character,current.id+'/'+character.id+'/'+Boolean(current.master));
@@ -1550,6 +1550,11 @@ function fieldInput(field,value) {
   const label = esc(field.label);
   if (field.type==='long') return area(id,label,value,'maxlength="4000"');
   if (field.type==='check') return '<label class="check"><input name="'+id+'" type="checkbox" value="true" '+(value==='true'?'checked':'')+'>'+label+'</label>';
+  if (field.type==='select') return select(id,label,{'':'—',...Object.fromEntries((field.options||[]).map(v=>[v,v]))},value||'');
+  if (field.type==='track') {
+    const parsed=parseTrackValue(value,parseTrackValue(field.initial,5).max);
+    return input(id,label+' (0 a '+parsed.max+')',String(parsed.value),'number','min="0" max="'+parsed.max+'" step="1"');
+  }
   if (field.type==='counter') {
     const [now='',max=''] = value.split('/');
     return '<fieldset><legend>'+label+'</legend><div class="form-grid">'+input(id+'-now','Atual',now,'number','step="any"')+input(id+'-max','Máximo',max,'number','step="any"')+'</div></fieldset>';
@@ -1585,16 +1590,70 @@ function preparationFields(draft){
 }
 function editCharacter(id,templateId='',draft={}) {
   const templates=(current.state.sheetTemplates?.items||[]).filter(item=>current.master||item.shared);
-  const chosenTemplate=!id&&templateId?templates.find(item=>item.id===templateId):null;
+  const isQuick=!id&&templateId==='__quick__';
+  const chosenTemplate=!id&&templateId&&!isQuick?templates.find(item=>item.id===templateId):null;
   const character = current.state.characters.find(item=>item.id===id) || {...draft,...(chosenTemplate?{layout:chosenTemplate.fields}:{})};
-  const groups = Map.groupBy(sheetFields(current.state,character),field=>field.group);
-  modal(id?'Ficha de '+esc(character.name):draft.prepSession?'Criar NPC · '+esc(prepSession(current,gmView)?.name):'Nova ficha',
+  const isNpc=(character.characterType||'player')==='npc';
+  const idCfg=characterIdentityConfig(current.state);
+  const groups = isQuick ? new Map() : Map.groupBy(sheetFields(current.state,character),field=>field.group);
+  const templateOptions={'':'Padrão da campanha',...Object.fromEntries(templates.map(item=>[item.id,item.name])),...(current.master&&!id?{'__quick__':'Ficha rápida (improviso)'}:{})};
+  const showTemplates=!id&&(!current.state.sheetModelVersion||current.master)&&(templates.length>0||current.master);
+  const hasScene=Boolean(current.master&&!id&&(current.state.sceneId||current.state.table));
+
+  const typeToggle=!id&&current.master
+    ? '<input type="hidden" name="characterType" value="'+(isNpc?'npc':'player')+'" data-char-type-input>'+
+      '<div class="char-type-switch" role="group" aria-label="Tipo de ficha">'+
+        '<button type="button" class="btn small '+(isNpc?'ghost':'primary')+'" data-char-type-btn="player" aria-pressed="'+(!isNpc)+'">👤 Jogador</button>'+
+        '<button type="button" class="btn small '+(isNpc?'primary':'ghost')+'" data-char-type-btn="npc" aria-pressed="'+isNpc+'">🎭 NPC</button>'+
+      '</div>'
+    : (current.master?select('characterType','Tipo de ficha',{player:'Personagem de jogador',npc:'NPC · personagem do mestre'},character.characterType||'player'):'');
+
+  const nameRow='<div class="char-name-wrap">'+
+    input('name',idCfg.nameLabel,character.name,'text','required maxlength="80" placeholder="Nome do personagem"')+
+    '<button type="button" class="btn small ghost char-dice-btn" data-char-random-name title="Sugerir nome aleatório (várias culturas)">🎲</button>'+
+  '</div>';
+
+  const quickBox=isQuick
+    ? '<div class="char-quick-box">'+
+        select('quickPreset','Preencher com exemplo (opcional)',{'':'Em branco (sem barra de vida)',...Object.fromEntries(Object.entries(NPC_ARCHETYPES).filter(([k])=>k!=='blank').map(([k,v])=>[k,v.label]))},'').replace('<select ','<select data-char-quick-preset ')+
+        '<div class="form-grid">'+
+          input('quickHp','Vida / PV máx. (opcional)','','number','min="1" max="9999" placeholder="Vazio = sem vida"')+
+          input('quickDefense','Defesa / CA (opcional)','','text','maxlength="12" placeholder="Opcional"')+
+        '</div>'+
+        '<div class="form-grid">'+
+          input('quickRollName','Rolagem rápida (opcional)','','text','maxlength="60" placeholder="Ex.: Ataque, Teste"')+
+          input('quickRollFormula','Fórmula (opcional)','','text','maxlength="80" placeholder="Ex.: 1d20+4 ou 2d6"')+
+        '</div>'+
+      '</div>'
+    : [...groups].map(([group,fields],index)=>'<details class="character-section" '+(index===0&&!isNpc?'open':'')+'><summary>'+esc(group)+' <small>'+fields.length+(fields.length===1?' campo':' campos')+'</small></summary><div>'+fields.map(field=>{const computed=character.dnd&&(['dd-class','dd-species','dd-background'].includes(field.id)||dndDerived(character,field.id)!==null);return fieldInput(field,String(sheetValue(character,field))).replace('<input ',computed?'<input readonly ':'<input ');}).join('')+'</div></details>').join('');
+
+  const npcNotesBox=current.master
+    ? '<details class="character-section" data-char-npc-only '+(isNpc?'':'hidden')+'><summary>🎭 Interpretação privada (opcional)</summary><div>'+
+        input('npcVoice','Voz / Trejeito',character.npcNotes?.voice||'','text','maxlength="160" placeholder="Ex.: Fala baixo, olha para os lados"')+
+        input('npcGoal','Objetivo atual',character.npcNotes?.goal||'','text','maxlength="240" placeholder="O que este NPC quer agora?"')+
+        area('npcSecret','Segredo (só mestre)',character.npcNotes?.secret||'','rows="2" maxlength="400" placeholder="Informação oculta..."')+
+      '</div></details>'
+    : '';
+
+  const mapBox=hasScene
+    ? '<div class="char-map-row" data-char-npc-only '+(isNpc?'':'hidden')+'>'+
+        '<label class="check"><input type="checkbox" name="placeOnMap" data-char-place-map> 📍 Já colocar token na cena atual</label>'+
+        '<div data-char-map-size hidden>'+select('tokenSize','Tamanho no mapa',{'0.5':'0,5× Miúdo / Pet','1':'1× Normal','1.5':'1,5×','2':'2× Grande','3':'3× Enorme','4':'4× Imenso','6':'6× Colossal'},'1')+'</div>'+
+      '</div>'
+    : '';
+
+  modal(id?'Ficha de '+esc(character.name):draft.prepSession?'Nova ficha · '+esc(prepSession(current,gmView)?.name):'Nova ficha',
     preparationFields(draft)+
-    '<input type="hidden" name="id" value="'+esc(id)+'">'+(!id&&templates.length&&(!current.state.sheetModelVersion||current.master)?select('templateId','Modelo da ficha',{'':'Padrão da campanha',...Object.fromEntries(templates.map(item=>[item.id,item.name]))},templateId).replace('<select ','<select data-character-template ')+(chosenTemplate?.description?'<p class="muted">'+esc(chosenTemplate.description)+'</p>':''):'')+'<div class="form-grid">'+input('name','Nome',character.name,'text','required maxlength="80"')+
-    input('concept','Conceito ou classe',character.concept,'text','maxlength="80"')+'</div>'+(current.master?select('characterType','Tipo de ficha',{player:'Personagem de jogador',npc:'NPC · personagem do mestre'},character.characterType||'player'):'')+select('color','Cor da ficha e dos dados',colorNames,character.color)+'<p class="muted">Você pode ajustar o destaque dos dados em Configurar ficha → Cores e recursos.</p>'+
-    [...groups].map(([group,fields],index)=>'<details class="character-section" '+(index===0?'open':'')+'><summary>'+esc(group)+' <small>'+fields.length+(fields.length===1?' campo':' campos')+'</small></summary><div>'+fields.map(field=>{const computed=character.dnd&&(['dd-class','dd-species','dd-background'].includes(field.id)||dndDerived(character,field.id)!==null);return fieldInput(field,String(sheetValue(character,field))).replace('<input ',computed?'<input readonly ':'<input ');}).join('')+'</div></details>').join('')+
-    (current.master?'<label class="check"><input type="checkbox" name="hidden" '+(character.hidden?'checked':'')+'> Ocultar completamente esta ficha dos jogadores</label>':'')+
-    submit('Salvar ficha')+(id&&current.master?'<div>'+button('Remover ficha','characterDelete','danger small','',id)+'</div>':''),'character');
+    '<input type="hidden" name="id" value="'+esc(id)+'">'+
+    typeToggle+
+    (showTemplates?select('templateId','Estrutura da ficha',templateOptions,templateId).replace('<select ','<select data-character-template ')+(chosenTemplate?.description?'<p class="muted">'+esc(chosenTemplate.description)+'</p>':''):'')+
+    '<div class="form-grid">'+nameRow+(idCfg.showConcept?input('concept',idCfg.conceptLabel,character.concept,'text','maxlength="80"'):'')+'</div>'+
+    select('color','Cor da ficha e dos dados',colorNames,character.color)+
+    quickBox+
+    npcNotesBox+
+    mapBox+
+    (current.master?'<label class="check"><input type="checkbox" name="hidden" data-char-hidden '+(character.hidden?'checked':'')+'> Ocultar completamente esta ficha dos jogadores</label>':'')+
+    submit(id?'Salvar ficha':'Criar ficha')+(id&&current.master?'<div>'+button('Remover ficha','characterDelete','danger small','',id)+'</div>':''),'character');
 }
 
 function rollReferenceName(id) {
@@ -2470,7 +2529,7 @@ const handlers = {
     const created=await handlers.sceneDuplicate(id);
     if(created&&current.master&&current.state.sceneId===created&&created!==current.state.activeSceneId){gmView.map=created;render();}
   },
-  prepNpc(id){const note=current.state.journal?.find(e=>e.id===id);if(current.master)handlers.npcStudio('',null,{hidden:true,name:note?.title||'',prepNote:note?.id,prepSession:prepSession(current,gmView)?.id});},
+  prepNpc(id){const note=current.state.journal?.find(e=>e.id===id);if(current.master)editCharacter('','',{characterType:'npc',hidden:true,name:note?.title||'',prepNote:note?.id,prepSession:prepSession(current,gmView)?.id});},
   npcStudio(_id,_node,draft={}){
     if(!current.master)return;
     const templates=(current.state.sheetTemplates?.items||[]);
@@ -3581,18 +3640,32 @@ const forms = {
   characterType:data=>action('characterType',{id:data.id,characterType:data.characterType}),
   async character(data) {
     const existing=current.state.characters.find(item=>item.id===data.id);
+    const isQuick=!existing&&data.templateId==='__quick__';
     const preset=!existing?sheetPreset(data.preset):null;
-    const chosenTemplate=!existing&&data.templateId?(current.state.sheetTemplates?.items||[]).find(t=>t.id===data.templateId):null;
-    const values = Object.fromEntries(sheetFields(current.state,chosenTemplate?{layout:chosenTemplate.fields}:preset?{layout:preset.fields}:existing).flatMap(field=>{
+    const chosenTemplate=!existing&&data.templateId&&!isQuick?(current.state.sheetTemplates?.items||[]).find(t=>t.id===data.templateId):null;
+    const values = isQuick ? {} : Object.fromEntries(sheetFields(current.state,chosenTemplate?{layout:chosenTemplate.fields}:preset?{layout:preset.fields}:existing).flatMap(field=>{
       const name = 'value-'+field.id;
       const before=sheetValue(existing,field);
       const value=field.type==='counter'
         ? (data[name+'-now']||'')+'/'+(data[name+'-max']||'')
-        : data[name]??(field.type==='check'?'false':before);
+        : field.type==='track'
+          ? String(Math.max(0,Math.min(parseTrackValue(field.initial,5).max,Math.trunc(Number(data[name]||0)))))+'/'+parseTrackValue(field.initial,5).max
+          : data[name]??(field.type==='check'?'false':before);
       return existing && value===before ? [] : [[field.id,value]];
     }));
-    const row=await action('character',{...data,values,...(current.master?{hidden:data.hidden==='on'}:{})});
-    if (!data.id && row && !data.prepSession) openSheet(row.characterId||row.state.characters.at(-1).id);
+    const rolls=[];
+    if(isQuick&&data.quickRollName?.trim()&&data.quickRollFormula?.trim())rolls.push({name:data.quickRollName.trim(),formula:data.quickRollFormula.trim()});
+    const quickNpc=isQuick?{hp:data.quickHp||'',defense:data.quickDefense||'',rolls}:undefined;
+    const npcNotes=current.master&&(data.characterType==='npc'||existing?.characterType==='npc')?{voice:data.npcVoice||'',goal:data.npcGoal||'',secret:data.npcSecret||''}:undefined;
+    const payload={...data,templateId:isQuick?'':data.templateId,values,...(quickNpc?{quickNpc}:{}),...(npcNotes?{npcNotes}:{}),...(current.master?{hidden:data.hidden==='on'}:{})};
+    for(const k of ['quickPreset','quickHp','quickDefense','quickRollName','quickRollFormula','npcVoice','npcGoal','npcSecret','placeOnMap','tokenSize'])delete payload[k];
+    const row=await action('character',payload);
+    const createdId=!data.id&&row?(row.characterId||row.state.characters.at(-1)?.id):'';
+    if(createdId&&current.master&&data.placeOnMap==='on'){
+      const created=row.state.characters.find(c=>c.id===createdId);
+      if(created)await action('tokenAdd',{characterId:created.id,name:created.name,color:created.color,hidden:Boolean(created.hidden),size:Number(data.tokenSize)||1,sceneId:current.state.sceneId});
+    }
+    if (createdId && !data.prepSession) openSheet(createdId);
   },
   tableAtmosphere(data){return action('tableAtmosphere',data);},
   tableSettings(data) {
@@ -3649,9 +3722,10 @@ const forms = {
     }
     status('NPC criado'+(data.placeOnMap==='on'?' e colocado na cena.':'!'));
   },
-  async crowdStudio(data){
+  async crowdStudio(data,form){
     const before=new Set((current.state.tokens||[]).map(t=>t.id));
     const {grid}=normalizeTable(current.state);
+    const count=Math.max(1,Math.min(24,Math.trunc(Number(data.count)||1)));
     const row=await action('tokenAdd',{
       name:(data.name||'Figurante').trim(),
       characterId:'',
@@ -3664,8 +3738,12 @@ const forms = {
       ...(current.state.sceneId?{sceneId:current.state.sceneId}:{})
     });
     const created=(row?.state?.tokens||[]).find(t=>!before.has(t.id));
-    if(created&&tabletop.startCrowdDraft){
-      tabletop.startCrowdDraft(created.id,{preset:data.preset||'stroll',count:Number(data.count)||1,activity:data.activity||'',color:data.color||'slate'});
+    if(created){
+      const files=form?._crowdFiles?.length?form._crowdFiles:[...(form?.elements?.crowdPortraits?.files||[])];
+      if(files.length)await uploadTokenPortraits(created.id,files);
+      if(tabletop.startCrowdDraft){
+        tabletop.startCrowdDraft(created.id,{preset:data.preset||'stroll',count,activity:String(data.activity??'').trim(),color:data.color||'slate',fresh:true});
+      }
     }
   },
   async tableToken(data) {
@@ -3986,6 +4064,21 @@ dialog.addEventListener('change',event=>{
     const draft=Object.fromEntries(['name','concept','color','characterType','prepSession','prepNote'].map(key=>[key,$('[name='+key+']',dialog)?.value]));
     draft.hidden=Boolean($('[name=hidden]',dialog)?.checked);
     editCharacter('',event.target.value,draft);
+  }
+  if(event.target.matches('[data-char-place-map]')) {
+    const box=$('[data-char-map-size]',dialog);
+    if(box)box.hidden=!event.target.checked;
+  }
+  if(event.target.matches('[data-char-quick-preset]')) {
+    const preset=NPC_ARCHETYPES[event.target.value]||NPC_ARCHETYPES.blank;
+    const set=(n,v)=>{const el=$('[name='+n+']',dialog);if(el)el.value=v??'';};
+    set('concept',preset.concept||'');
+    set('quickHp',preset.hp||'');
+    set('quickDefense',preset.defense||'');
+    set('quickRollName',preset.roll1Name||'');
+    set('quickRollFormula',preset.roll1Formula||'');
+    set('npcVoice',preset.voice||'');
+    if(preset.color)set('color',preset.color);
   }
   if(event.target.matches('[data-character-preset]')) {
     const draft=Object.fromEntries(['name','concept','color','characterType','prepSession','prepNote'].map(key=>[key,$('[name='+key+']',dialog)?.value]));
@@ -4335,7 +4428,28 @@ initialize();
   try{await action('gmCardToggle',{id:node.dataset.gmTask,itemId:node.dataset.gmItem,done:node.checked});}catch(error){node.checked=!node.checked;toast(error.message);}finally{node.disabled=false;}
  });
 
-dialog.addEventListener('click',event=>phoneClick(event.target,{
+dialog.addEventListener('click',event=>{
+  const typeBtn=event.target.closest('[data-char-type-btn]');
+  if(typeBtn){
+    const nextType=typeBtn.dataset.charTypeBtn==='npc'?'npc':'player';
+    const hiddenInput=$('[data-char-type-input]',dialog);
+    if(hiddenInput)hiddenInput.value=nextType;
+    for(const b of dialog.querySelectorAll('[data-char-type-btn]')){
+      const active=b===typeBtn;
+      b.classList.toggle('primary',active);b.classList.toggle('ghost',!active);
+      b.setAttribute('aria-pressed',String(active));
+    }
+    const hideBox=$('[data-char-hidden]',dialog);
+    if(hideBox)hideBox.checked=nextType==='npc';
+    for(const el of dialog.querySelectorAll('[data-char-npc-only]'))el.hidden=nextType!=='npc';
+    return;
+  }
+  if(event.target.closest('[data-char-random-name]')){
+    const nameInput=$('[name=name]',dialog);
+    if(nameInput){nameInput.value=generateRpgNpcName();nameInput.focus();}
+    return;
+  }
+  phoneClick(event.target,{
   async onUnlock({id,version,code,errEl,input,chassis}){
     try{
       await action('phoneUnlock',{id,version,code});
@@ -4388,7 +4502,8 @@ dialog.addEventListener('click',event=>phoneClick(event.target,{
       if(Array.isArray(current.state?.activePhoneCalls))current.state.activePhoneCalls=current.state.activePhoneCalls.filter(c=>c.id!==callId);
     }
   }
-}));
+});
+});
 dialog.addEventListener('keydown',event=>{
   if(event.key!=='Enter')return;
   if(event.target.matches('[data-phone-reply-input]')){event.preventDefault();event.target.closest('.phone-chat-composer')?.querySelector('[data-phone-reply-send]')?.click();}
