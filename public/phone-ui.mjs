@@ -121,15 +121,16 @@ export function renderImmersivePhone(item,{esc,worldClock=null,master=false,canI
   const galleryHtml=(canInteract&&photos.length<8?'<div class="phone-action-bar"><button type="button" class="btn small primary" data-phone-photo-add data-id="'+esc(item.id)+'" data-version="'+esc(item.version||0)+'">+ Adicionar foto ('+photos.length+'/8)</button></div>':'')+
     '<div class="phone-gallery">'+(photos.length?photos.map(thumb).join(''):'<p class="phone-empty">Nenhuma foto na galeria.</p>')+'</div>';
 
-  const activeCallOverlay=activeCall&&!locked
-    ? '<div class="phone-call-overlay is-'+esc(activeCall.status)+'" data-phone-call-overlay>'+
+  const showCallOverlay=activeCall&&!locked&&(activeCall.status==='ringing'||activeCall.status==='connected'||Date.now()-(activeCall.endedAt||activeCall.startedAt||0)<15000);
+  const activeCallOverlay=showCallOverlay
+    ? '<div class="phone-call-overlay is-'+esc(activeCall.status)+'" data-phone-call-overlay="'+esc(activeCall.id)+'">'+
         '<div class="phone-call-avatar" aria-hidden="true">'+esc((activeCall.contact||'?')[0].toUpperCase())+'</div>'+
         '<strong>'+esc(activeCall.contact)+'</strong>'+
         '<p class="phone-call-status">'+(activeCall.status==='ringing'?'Chamando…':activeCall.status==='connected'?'🟢 Em ligação ao vivo':activeCall.status==='declined'?'Chamada recusada / Caixa postal':'Chamada encerrada')+'</p>'+
         (activeCall.voicemail?'<blockquote class="phone-call-vm">“'+esc(activeCall.voicemail)+'”</blockquote>':'')+
         (activeCall.status==='ringing'||activeCall.status==='connected'
           ? '<button type="button" class="phone-hangup-btn" data-phone-call-end data-call-id="'+esc(activeCall.id)+'" data-id="'+esc(item.id)+'">Desligar</button>'
-          : '<button type="button" class="btn small" data-phone-call-dismiss>Fechar</button>')+
+          : '<button type="button" class="btn small" data-phone-call-dismiss="'+esc(activeCall.id)+'">Fechar</button>')+
       '</div>'
     : '';
 
@@ -200,7 +201,9 @@ export function handlePhoneClick(target,callbacks={}) {
   if (!button) return;
 
   if (button.hasAttribute('data-phone-call-dismiss')) {
+    const callId=button.dataset.phoneCallDismiss;
     phone.querySelector('[data-phone-call-overlay]')?.remove();
+    callbacks.onCallDismiss?.(callId);
     return;
   }
   if (button.hasAttribute('data-phone-call-end')) {
@@ -306,7 +309,12 @@ export function handlePhoneClick(target,callbacks={}) {
     const list=phone.querySelector('[data-phone-thread-list]');
     if (list) list.hidden=true;
     for (const view of phone.querySelectorAll('[data-phone-thread-view]')) {
-      view.hidden=view.dataset.phoneThreadView!==idx;
+      const open=view.dataset.phoneThreadView===idx;
+      view.hidden=!open;
+      if (open) {
+        const scroller=view.querySelector('.phone-chat-scroll');
+        if (scroller) scroller.scrollTop=scroller.scrollHeight;
+      }
     }
     return;
   }

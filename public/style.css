@@ -1089,7 +1089,12 @@ dialog::backdrop{background:rgba(6,6,12,.76);backdrop-filter:blur(4px)}
 .phone-chassis.is-shaking{animation:phoneShake .26s ease 2}
 
 .phone-os{flex:1;min-height:0;display:flex;flex-direction:column}
-.phone-screen-body{flex:1;min-height:0;overflow-y:auto;padding:.4rem .75rem}
+.phone-screen-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.phone-screen-body>[data-phone-screen]:not([hidden]){flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto;padding:.45rem .75rem;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.phone-screen-body>[data-phone-screen="messages"]:has(.phone-thread-view:not([hidden])){overflow:hidden;padding:0}
+.phone-screen-body>[data-phone-screen="messages"]:has(.phone-thread-view:not([hidden]))>.phone-action-bar{display:none}
+.phone-thread-view:not([hidden]){flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.phone-viewer:not([hidden]){flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto;padding:.45rem .75rem}
 .phone-empty{text-align:center;opacity:.65;font-size:.84rem;margin:2rem 0}
 .phone-thread-list{display:flex;flex-direction:column;gap:.35rem}
 .phone-thread-row{appearance:none;width:100%;display:flex;align-items:center;gap:.6rem;padding:.55rem .5rem;border:0;border-bottom:1px solid rgba(148,163,184,.16);background:transparent;color:inherit;text-align:left;cursor:pointer;border-radius:10px}
@@ -1099,11 +1104,11 @@ dialog::backdrop{background:rgba(6,6,12,.76);backdrop-filter:blur(4px)}
 .phone-thread-copy small{opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .phone-thread-meta{display:flex;flex-direction:column;align-items:flex-end;gap:.2rem;font-size:.7rem;opacity:.8}
 .phone-unread{font-style:normal;background:#38bdf8;color:#082f49;font-weight:700;border-radius:999px;padding:.05rem .4rem;font-size:.68rem}
-.phone-chat-head{display:flex;align-items:center;gap:.55rem;padding:.2rem 0 .5rem;border-bottom:1px solid rgba(148,163,184,.18);margin-bottom:.5rem}
+.phone-chat-head{display:flex;align-items:center;gap:.55rem;padding:.5rem .75rem;border-bottom:1px solid rgba(148,163,184,.18);flex-shrink:0;background:rgba(0,0,0,.18)}
 .phone-chat-head div{display:flex;flex-direction:column}
 .phone-chat-head small{font-size:.72rem;opacity:.7}
 .phone-back-btn{appearance:none;border:0;background:rgba(148,163,184,.16);color:inherit;border-radius:8px;padding:.2rem .55rem;font-size:.95rem;cursor:pointer}
-.phone-chat-scroll{display:flex;flex-direction:column;gap:.4rem}
+.phone-chat-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:.4rem;padding:.6rem .75rem}
 .phone-bubble{max-width:84%;padding:.45rem .65rem;border-radius:14px 14px 14px 4px;background:rgba(148,163,184,.18);align-self:flex-start;font-size:.84rem;line-height:1.35}
 .phone-bubble.sent{align-self:flex-end;border-radius:14px 14px 4px 14px;background:#2563eb;color:#fff}
 .phone-bubble.is-deleted{font-style:italic;opacity:.7}
@@ -1146,7 +1151,7 @@ dialog::backdrop{background:rgba(6,6,12,.76);backdrop-filter:blur(4px)}
 .phone-chat-head>div{flex:1;min-width:0}
 .phone-mini-call{appearance:none;border:0;background:rgba(34,197,94,.2);color:#4ade80;border-radius:999px;width:1.85rem;height:1.85rem;display:inline-grid;place-items:center;cursor:pointer;flex-shrink:0}
 .phone-mini-call:hover{background:rgba(34,197,94,.35)}
-.phone-chat-composer{display:flex;gap:.35rem;margin-top:.55rem;padding-top:.45rem;border-top:1px solid rgba(148,163,184,.18)}
+.phone-chat-composer{display:flex;gap:.35rem;padding:.5rem .75rem;border-top:1px solid rgba(148,163,184,.18);flex-shrink:0;background:rgba(0,0,0,.16)}
 .phone-chat-composer input{flex:1;min-width:0;padding:.4rem .6rem;border-radius:999px;border:1px solid rgba(148,163,184,.28);background:rgba(15,23,42,.35);color:inherit;font-size:.82rem}
 .phone-send-btn{appearance:none;border:0;background:#2563eb;color:#fff;border-radius:999px;width:2rem;height:2rem;display:inline-grid;place-items:center;cursor:pointer;flex-shrink:0}
 .phone-dialer-bar{display:flex;gap:.35rem;margin-bottom:.55rem}

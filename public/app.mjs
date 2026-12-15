@@ -270,13 +270,14 @@ async function request(path, options={}, access=credentials) {
 const campaignPath = () => '/'+credentials.id;
 const post = (path,data,access) => request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)},access).then(response=>response.json());
 
-let seenPhoneAlerts=new Set(),phoneAlertCampaign='',lastPhoneCallSig='';
+let seenPhoneAlerts=new Set(),dismissedPhoneCalls=new Set(),phoneAlertCampaign='',lastPhoneCallSig='';
 function observePhoneAlerts(row){
   if(!row?.id)return;
   const alerts=Array.isArray(row.state?.phoneAlerts)?row.state.phoneAlerts:[];
   if(phoneAlertCampaign!==row.id){
     phoneAlertCampaign=row.id;
     seenPhoneAlerts=new Set(alerts.map(a=>a.id));
+    dismissedPhoneCalls=new Set();
     lastPhoneCallSig='';
   }else{
     let stack=document.querySelector('#phone-toast-stack');
@@ -1447,7 +1448,7 @@ function render() {
 
 function observeRolls(row) {
   if(row.id===current.id&&row.state?.worldClock)current.state.worldClock=row.state.worldClock;
-  if(row.id===current.id&&row.state?.activePhoneCalls!==undefined)current.state.activePhoneCalls=row.state.activePhoneCalls;
+  if(row.id===current.id)current.state.activePhoneCalls=(row.state?.activePhoneCalls||[]).filter(c=>c&&!dismissedPhoneCalls.has(c.id)&&(c.status==='ringing'||c.status==='connected'||Date.now()-(c.endedAt||c.startedAt||0)<15000));
   if(row.id===current.id&&(Array.isArray(row.state?.phoneAlerts)||row.state?.activePhoneCalls!==undefined)){if(Array.isArray(row.state?.phoneAlerts))current.state.phoneAlerts=row.state.phoneAlerts;observePhoneAlerts(row);}
   if(row.id===current.id&&Array.isArray(row.state?.checkRequests)&&row.rev>=Math.max(current.rev,sceneRevision)){
     if(row.checkVersion)checkStamp=row.checkVersion;
@@ -4380,6 +4381,12 @@ dialog.addEventListener('click',event=>phoneClick(event.target,{
   },
   async onCallEnd({id,callId}){
     try{await action('phoneCallRespond',{id,callId,decision:'end'});handlers.itemOpen(id);}catch(err){toast(err.message);}
+  },
+  onCallDismiss(callId){
+    if(callId){
+      dismissedPhoneCalls.add(callId);
+      if(Array.isArray(current.state?.activePhoneCalls))current.state.activePhoneCalls=current.state.activePhoneCalls.filter(c=>c.id!==callId);
+    }
   }
 }));
 dialog.addEventListener('keydown',event=>{
