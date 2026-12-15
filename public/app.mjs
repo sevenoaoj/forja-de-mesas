@@ -2401,6 +2401,14 @@ const handlers = {
     const message=current.master?'Excluir o original do catálogo e todas as cópias nos inventários dos personagens?':'Descartar as '+item.quantity+' unidade(s) deste item do seu inventário?';
     modal(title,input('id','',id,'hidden')+input('version','',item.version,'hidden')+'<p><strong>'+esc(item.name)+'</strong></p><p>'+esc(message)+'</p>'+submit(title),'itemDelete');
   },
+  itemRemoveSingle(id){
+    const item=current.state.inventory?.find(e=>e.id===id);
+    if(!item||!current.master||!item.characterId)return;
+    const owner=current.state.characters?.find(c=>c.id===item.characterId);
+    const title='Remover desta mochila';
+    const message='Remover este item apenas do inventário de '+(owner?owner.name:'este personagem')+'? O item continua no catálogo e nos outros inventários.';
+    modal(title,input('id','',id,'hidden')+input('version','',item.version,'hidden')+input('scope','','single','hidden')+'<p><strong>'+esc(item.name)+'</strong></p><p>'+esc(message)+'</p>'+submit(title),'itemDelete');
+  },
   async itemEquip(id,node){
     const item=current.state.inventory?.find(e=>e.id===id);
     if(node.disabled||!item)return;
@@ -3518,7 +3526,7 @@ const forms = {
   async lootCollect(data){const owner=credentials,row=await action('lootCollect',{...data,version:Number(data.version)});if(row?.pickup?.itemId&&credentials===owner){if(!row.master)lootRewards.enqueue(row.pickup.itemId,owner);else toast('Item entregue ao inventário da ficha escolhida.');}},
   itemGrant(data){return action('itemGrant',{...data,version:Number(data.version),quantity:Number(data.quantity)});},
   itemManage(data){return action('itemManage',{...data,version:Number(data.version),quantity:Number(data.quantity),equipped:data.equipped==='on'});},
-  itemDelete(data){return action('itemDelete',{id:data.id,version:Number(data.version)});},
+  itemDelete(data){return action('itemDelete',{id:data.id,version:Number(data.version),...(data.scope==='single'?{scope:'single'}:{})});},
   journal(data,form){return action('journalSave',{...journalFormData(new FormData(form)),...(data.canvasX!==undefined?{canvasPoint:{x:Number(data.canvasX),y:Number(data.canvasY)}}:{})});},
   vaultEdge(data,form){return action('gmCanvasEdge',{from:data.from,to:data.to,label:data.label,remove:form.dataset.remove==='true'});},
   journalDelete(data){return action('journalDelete',{id:data.id,version:Number(data.version)});},

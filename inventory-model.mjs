@@ -243,9 +243,10 @@ export function mutateInventory(state,action,data={},access={}){
   next=[...entries,{...copy,id:crypto.randomUUID(),sourceId:old.id,...chargeFields(old,quantity),version:1,characterId:data.characterId,quantity,equipped:false,notes:''}];
  }else if(action==='itemDelete'){
   if(!old)fail(404,'Item indisponível.');
+  const singleOnly=access.master&&data.scope==='single'&&Boolean(old.characterId);
   const source=old.sourceId||old.id;
-  next=access.master?entries.filter(e=>e.id!==source&&e.sourceId!==source):entries.filter(e=>e!==old);
-  if(access.master)removeCatalogReferences(state,source);
+  next=access.master&&!singleOnly?entries.filter(e=>e.id!==source&&e.sourceId!==source):entries.filter(e=>e!==old);
+  if(access.master&&!singleOnly)removeCatalogReferences(state,source);
   if(state.investigationReceipts){
    const removed=new Set(entries.filter(e=>!next.includes(e)).map(e=>e.id));
    state.investigationReceipts=state.investigationReceipts.map(r=>({...r,items:r.items.filter(i=>!removed.has(i.itemId))})).filter(r=>r.items.length);

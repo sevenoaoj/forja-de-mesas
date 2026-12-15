@@ -254,3 +254,28 @@ test('jogador envia mensagens, adiciona fotos, edita notas e faz ligações que 
  assert.equal(copy().phone.calls[0].contact,'Chefe');
  assert.equal(copy().phone.calls[0].voicemail,'Deixe seu recado após o sinal.');
 });
+
+test('mestre pode remover item de um único inventário (scope: single) preservando catálogo e outras mochilas',()=>{
+ const state=seed();
+ mutateInventory(state,'itemSave',{name:'Poção de cura',kind:'consumable',usesPerUnit:1},master);
+ const catalog=state.inventory[0];
+ mutateInventory(state,'itemGrant',{id:catalog.id,version:catalog.version,characterId:'a',quantity:2},master);
+ mutateInventory(state,'itemGrant',{id:catalog.id,version:catalog.version,characterId:'b',quantity:1},master);
+ const copyA=state.inventory.find(e=>e.characterId==='a');
+ const copyB=state.inventory.find(e=>e.characterId==='b');
+ assert.ok(copyA&&copyB);
+
+ // Mestre vê o botão "Remover desta mochila" na cópia de personagem, mas não no item de catálogo
+ const ui={esc:s=>String(s??''),button:(l,act,cls='',extra='',id='')=>`<button data-act="${act}" data-id="${id}">${l}</button>`};
+ const detailCopy=itemDetails(copyA,{master:true,state},ui);
+ assert.ok(detailCopy.includes('Remover desta mochila'));
+ assert.ok(detailCopy.includes('data-act="itemRemoveSingle"'));
+ const detailCatalog=itemDetails(catalog,{master:true,state},ui);
+ assert.ok(!detailCatalog.includes('data-act="itemRemoveSingle"'));
+
+ // Remover apenas da mochila de Alice mantém catálogo e mochila de Bob intactos
+ mutateInventory(state,'itemDelete',{id:copyA.id,version:copyA.version,scope:'single'},master);
+ assert.equal(state.inventory.some(e=>e.id===copyA.id),false);
+ assert.equal(state.inventory.some(e=>e.id===catalog.id),true);
+ assert.equal(state.inventory.some(e=>e.id===copyB.id),true);
+});
