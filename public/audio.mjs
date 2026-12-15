@@ -36,6 +36,8 @@ export function campaignAudio(dock,fetchClip,report,control) {
   let context;
   let gain;
   let enabled=false;
+  let userMuted=false;
+  let gestureSeen=false;
   let blocked=false;
   let volume=.65;
   let musicVolume=65;
@@ -304,7 +306,9 @@ export function campaignAudio(dock,fetchClip,report,control) {
         ? 'O navegador bloqueou o som. Toque para liberar o áudio nesta aba.'
         : 'Ative o áudio para ouvir a trilha e os efeitos compartilhados da mesa.');
     }
-    dock.hidden=!audioPage||!latest?.id||!displayed;
+    const bootstrapping=Boolean(enabled&&!blocked&&!audioPage&&!playbackStarted&&displayed?.video);
+    dock.hidden=(!audioPage&&!bootstrapping)||!latest?.id||!displayed;
+    dock.classList?.toggle?.('is-bootstrapping',bootstrapping);
     frameSlot.hidden=!enabled||Boolean(displayed?.assetId);
     dock.classList.toggle('audience',!latest?.master);
     const workspace=document.querySelector('.workspace');
@@ -616,12 +620,52 @@ export function campaignAudio(dock,fetchClip,report,control) {
       play(cue,audio.clips).catch(error=>report(error.message||'Não foi possível reproduzir o efeito sonoro.'));
     }
     if (seen.size>60) seen=new Set(audio.cues.map(cue=>cue.id));
+    if (!enabled&&!userMuted&&latest?.id&&(gestureSeen||globalThis.navigator?.userActivation?.hasBeenActive)) {
+      enableAudio();
+      return;
+    }
     reconcile();
+  }
+
+  function enableAudio() {
+    enabled=true;
+    blocked=false;
+    if (playerFailed) {
+      playerAttempt++;
+      clearTimeout(readyTimeout);
+      visibility?.disconnect();playerVisible=typeof IntersectionObserver==='undefined';
+      player?.destroy();player=null;playerReady=false;playerFailed=false;loadedVideo=null;failure='';
+    }
+    if (graph()) context.resume().catch(()=>{blocked=true;status();});
+    applyMusicVolume();
+    const activeTrack=currentTrack();
+    if (activeTrack?.assetId&&localAudio&&localAudioReady&&activeTrack.playing) {
+      const playResult=localAudio.play?.();
+      if (playResult?.catch) playResult.catch(()=>{blocked=true;status();});
+    } else if (playerReady&&playerVisible&&activeTrack?.playing&&activeTrack.video) player.playVideo();
+    if (gain) gain.gain.value=volume;
+    if (latest) syncLoops(latest.state.audio||emptyAudio());
+    reconcile();
+    status();
+  }
+
+  function onUserGesture(event) {
+    gestureSeen=true;
+    if (event?.target?.closest?.('[data-act="audioToggle"]')) return;
+    if (!userMuted&&latest?.id&&(!enabled||blocked)) enableAudio();
+  }
+  if (typeof document!=='undefined'&&document.addEventListener) {
+    document.addEventListener('pointerdown',onUserGesture,true);
+    document.addEventListener('keydown',onUserGesture,true);
   }
 
   return {
     syncAmbient(ambient){if(latest&&enabled)syncLoops({...latest.state.audio,ambient});},
     dispose() {
+      if (typeof document!=='undefined'&&document.removeEventListener) {
+        document.removeEventListener('pointerdown',onUserGesture,true);
+        document.removeEventListener('keydown',onUserGesture,true);
+      }
       clearTimeout(transitionTimer);clearTimeout(readyTimeout);clearTimeout(volumeTimer);
       generation++;stopEffects();stopLocalAudio({release:true});visibility?.disconnect();player?.destroy();decoded.clear();
     },
@@ -639,32 +683,19 @@ export function campaignAudio(dock,fetchClip,report,control) {
     sync,
     setView(visible) {audioPage=Boolean(visible);status();},
     toggle() {
-      enabled=!enabled||blocked;
-      blocked=false;
-      if (enabled) {
-        if (playerFailed) {
-          playerAttempt++;
-          clearTimeout(readyTimeout);
-          visibility?.disconnect();playerVisible=typeof IntersectionObserver==='undefined';
-          player?.destroy();player=null;playerReady=false;playerFailed=false;loadedVideo=null;failure='';
-        }
-        if (graph()) context.resume().catch(()=>{blocked=true;status();});
-        applyMusicVolume();
-        const activeTrack=currentTrack();
-        if (activeTrack?.assetId&&localAudio&&localAudioReady&&activeTrack.playing) {
-          const playResult=localAudio.play?.();
-          if (playResult?.catch) playResult.catch(()=>{blocked=true;status();});
-        } else if (playerReady&&playerVisible&&activeTrack?.playing&&activeTrack.video) player.playVideo();
-        reconcile();
+      const next=!enabled||blocked;
+      userMuted=!next;
+      if (next) {
+        enableAudio();
       } else {
+        enabled=false;
+        blocked=false;
         generation++;stopEffects();stopLocalAudio();
         if (playerReady) player.pauseVideo();
         if (gain) gain.gain.value=0;
         clearTimeout(transitionTimer);clearTimeout(volumeTimer);applyMusicVolume();
+        status();
       }
-      if (gain) gain.gain.value=enabled?volume:0;
-      if(enabled&&latest)syncLoops(latest.state.audio||emptyAudio());
-      status();
     },
     setVolume(value) {
       volume=Math.max(0,Math.min(1,Number(value)));

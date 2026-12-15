@@ -3295,10 +3295,8 @@ const handlers = {
     if (credentials===access&&!isMaster&&visibility==='gm') toast('Rolagem secreta enviada ao mestre.');
   },
   audioToggle() {
-    const activating=!audioPlayer.enabled||audioPlayer.blocked;
     audioPlayer.toggle();
-    if (activating&&!current.needsCharacter) page='audio';
-    if (page==='audio') {render();if(activating) window.scrollTo({top:0});}
+    if (page==='audio') render();
     else audioPlayer.sync(currentView());
   },
   async audioPanicStop() {

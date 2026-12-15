@@ -8,7 +8,7 @@ const {campaignAudio}=await import('data:text/javascript;base64,'+
   Buffer.from(source.replace("'./media.mjs'",JSON.stringify(mediaURL))).toString('base64'));
 
 class Element {
-  constructor() {this.nodes=new Map();this.dataset={};this.classList={toggle(){}};}
+  constructor() {this.nodes=new Map();this.dataset={};this.classes=new Set();this.classList={toggle:(n,f)=>{if(f===undefined)this.classes.has(n)?this.classes.delete(n):this.classes.add(n);else if(f)this.classes.add(n);else this.classes.delete(n);},contains:n=>this.classes.has(n)};}
   querySelector(selector) {
     if (!this.nodes.has(selector)) this.nodes.set(selector,new Element());
     return this.nodes.get(selector);
@@ -463,4 +463,50 @@ test('trilha local MP3/OGG toca via HTML5 Audio sincronizado sem carregar YouTub
   client.toggle();
   assert.equal(createdAudio[0].paused,true);
  }finally{client.dispose();globalThis.Audio=origAudio;URL.createObjectURL=origCreateUrl;URL.revokeObjectURL=origRevokeUrl;}
+});
+
+test('desbloqueia áudio automaticamente no primeiro gesto, inicia YouTube invisível fora da aba Áudio e respeita silenciamento manual',async()=>{
+ const listeners=new Map();
+ const origAdd=document.addEventListener,origRemove=document.removeEventListener;
+ document.addEventListener=(type,fn)=>{listeners.set(type,fn);};
+ document.removeEventListener=(type,fn)=>{if(listeners.get(type)===fn)listeners.delete(type);};
+ const observations=[];
+ globalThis.IntersectionObserver=class {
+  constructor(callback){this.callback=callback;observations.push(this);}
+  observe(){}
+  disconnect(){}
+ };
+ const dock=new Element();
+ const client=campaignAudio(dock,()=>{},()=>{});
+ try{
+  client.setView(false);
+  client.sync(row(1,track));
+  assert.equal(client.enabled,false);
+  assert.equal(dock.hidden,true);
+
+  // Primeiro clique qualquer na página libera o áudio sem precisar clicar no banner nem abrir a aba Áudio
+  listeners.get('pointerdown')({target:{closest:()=>null}});
+  await flush();
+  assert.equal(client.enabled,true);
+  assert.equal(dock.hidden,false);
+  assert.equal(dock.classes.has('is-bootstrapping'),true);
+
+  // Assim que o YouTube inicia reprodução, o dock oculto volta a hidden automaticamente
+  observations.at(-1).callback([{intersectionRatio:.9}]);
+  await flush();
+  assert.equal(players.at(-1).state,1);
+  assert.equal(dock.hidden,true);
+  assert.equal(dock.classes.has('is-bootstrapping'),false);
+
+  // Se o usuário silenciar manualmente, novos cliques não reativam contra sua vontade
+  client.toggle();
+  assert.equal(client.enabled,false);
+  listeners.get('pointerdown')({target:{closest:()=>null}});
+  assert.equal(client.enabled,false);
+ }finally{
+  client.dispose();
+  delete globalThis.IntersectionObserver;
+  document.addEventListener=origAdd;
+  document.removeEventListener=origRemove;
+ }
 });
