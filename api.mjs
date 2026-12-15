@@ -468,12 +468,17 @@ function mutate(state, action, data, access) {
     const actor=ownedCharacter(state,access);
     const liveMove=action==='tokenMove'&&(!data.sceneId||data.sceneId===activeSceneId(state));
     const oldEntries=liveMove?new Map((state.table?.exploration||[]).map(p=>[p.id,p.lastEntry?.id])):null;
-    let tableData=data;
-    if(action==='tokenAdd'&&master&&data.companionCharacterId&&data.companionId){
-      const comp=(state.characters||[]).find(c=>c.id===data.companionCharacterId)?.companions?.find(p=>p.id===data.companionId);
-      if(comp?.portrait)tableData={...data,portrait:{...comp.portrait},icon:'auto'};
-    }
-    withScene(state,data.sceneId,master,world=>mutateTable(world,action,tableData,master,master?'Mestre':actor?.name,actor?.id));
+    const companionPortrait=action==='tokenAdd'&&master&&data.companionCharacterId&&data.companionId
+      ? (state.characters||[]).find(c=>c.id===data.companionCharacterId)?.companions?.find(p=>p.id===data.companionId)?.portrait
+      : null;
+    withScene(state,data.sceneId,master,world=>{
+      const beforeCount=Array.isArray(world.tokens)?world.tokens.length:0;
+      mutateTable(world,action,data,master,master?'Mestre':actor?.name,actor?.id);
+      if(companionPortrait&&Array.isArray(world.tokens)&&world.tokens.length>beforeCount){
+        const created=world.tokens[world.tokens.length-1];
+        if(created){created.portrait={...companionPortrait};created.icon='auto';}
+      }
+    });
     if(liveMove){
       const entered=(state.table?.exploration||[]).filter(p=>p.lastEntry&&oldEntries.get(p.id)!==p.lastEntry.id);
       for(const region of entered){

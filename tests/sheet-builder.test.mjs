@@ -217,6 +217,15 @@ test('múltiplos retratos atualizam token vinculado, pets são editáveis pelo j
   assert.equal(petPicRes.status,201);
   const petAssetId=(await petPicRes.json()).state.characters.find(c=>c.id==='lyra').companions[0].portrait.id;
   assert.equal(store.assets.has(created.id+'/'+petAssetId),true);
+  // Mestre envia pet com foto para a mesa (herda retrato sem erro de validação)
+  const petOnMap=await call('/'+created.id+'/action','POST',created.key,{action:'tokenAdd',data:{name:'Fenrir',size:0.5,companionCharacterId:'lyra',companionId:petId}});
+  assert.equal(petOnMap.status,200);
+  const petMapToken=(await petOnMap.json()).state.tokens.at(-1);
+  assert.equal(petMapToken.portrait?.id,petAssetId);
+  assert.equal(petMapToken.size,0.5);
+  // Remover token do mapa antes de remover pet libera a limpeza do asset ao excluir o pet
+  assert.equal((await call('/'+created.id+'/action','POST',created.key,{action:'tokenDelete',data:{id:petMapToken.id}})).status,200);
+  assert.equal(store.assets.has(created.id+'/'+petAssetId),true);
   const delPet=await call('/'+created.id+'/action','POST',member,{action:'companionDelete',data:{id:'lyra',companionId:petId}});
   assert.equal(delPet.status,200);
   assert.equal(store.assets.has(created.id+'/'+petAssetId),false);
